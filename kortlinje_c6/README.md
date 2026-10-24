@@ -95,7 +95,7 @@ HCT 系列的輸入門檻固定在 2.0V，3.3V 輸入綽綽有餘，輸出則拉
 4. 開發板選 **XIAO_ESP32C6**，上傳
 5. 之後可以改用無線上傳：連接埠選 `kortlinje at …`，密碼是 `Secrets.h` 的 `OTA_PASS`
 
-已用 arduino-cli（esp32 3.3.12、XIAO_ESP32C6）編譯通過，沒有警告；程式約占 1.13 MB（85%）。
+已用 arduino-cli（esp32 3.3.12、XIAO_ESP32C6）編譯通過，沒有警告；程式約占 1.26 MB（96%）。之後若還要加功能而空間不夠，可在「工具 → Partition Scheme」改選 **Minimal SPIFFS (1.9MB APP with OTA)**，OTA 仍可使用。
 
 ## 第一次開機檢查
 
@@ -122,11 +122,22 @@ HCT 系列的輸入門檻固定在 2.0V，3.3V 輸入綽綽有餘，輸出則拉
 
 鬧鐘響的時候，按貪睡鍵會延後 9 分鐘，按其他任何鍵則關掉鬧鐘；響滿 10 分鐘也會自動停止。指示燈的對應是：ALARM1 = 鬧鐘已開啟、SNOOZE = 貪睡中、AM/PM = 12 小時制、STATUS = Wi-Fi 已連線（部分機板沒有這顆燈）。
 
+## 室外天氣圖示
+
+溫度頁會在室內溫度左邊加上一個 9×9 的天氣圖示（晴／月亮、晴時多雲、陰、霧、雨、雪、雷雨），例如 `☀ 23.5°`。為了塞進 42 欄，有圖示時會省略 `C`。
+
+- 位置：連上 Wi-Fi 後用公開 IP 向 [ip-api.com](https://ip-api.com/) 查一次大概位置（城市等級）。走 VPN 或行動網路時位置可能不準，可以在 `Config.h` 填入 `WEATHER_LAT`／`WEATHER_LON` 手動指定。
+- 天氣：每 `WEATHER_PERIOD_MIN`（預設 15）分鐘向 [Open-Meteo](https://open-meteo.com/) 查目前天氣代碼與室外溫度。兩個服務都免金鑰。
+- 查詢在獨立的背景任務裡執行，網路慢的時候畫面和按鍵不受影響；失敗 1 分鐘後重試，超過 3 小時沒成功更新就不顯示圖示。
+- 序列埠會印出 `[WX] 位置：Taipei（25.048, 121.532）` 與 `[WX] 天氣代碼 3、白天、室外 24.1°C`。
+- 圖示是 `Weather.h` 裡的 ASCII 圖（`#` = 亮），想改造型直接改字元即可。
+- 不需要時把 `USE_WEATHER` 改成 `false`。
+
 ## 網頁與 API
 
 開啟 `http://kortlinje.local/`（或直接輸入 IP）即可：
 
-- `GET /api/status`：取得時間、溫濕度、所有設定、U6 讀取成功／失敗次數（JSON）
+- `GET /api/status`：取得時間、溫濕度、室外天氣（`weather` = WMO 代碼、`isDay`、`outdoor`、`city`）、所有設定、U6 讀取成功／失敗次數（JSON）
 - `POST /api/set`：參數可用 `power`、`brightness`、`page`、`night`、`use24h`、`keyClick`、`hourlyChime`、`alarmOn`、`alarm=07:30`、`ticker`、`message`
 
 ```bash
@@ -142,6 +153,7 @@ curl -d "message=Hello" http://kortlinje.local/api/set
 | `Panel.h` | VK1640 ×3 驅動（245、共用 CLK、差異更新、指示燈） |
 | `Font5x7.h` | 5×7 ASCII 字型（數字等寬） |
 | `Climate.h` | U6 溫濕度（非阻塞） |
+| `Weather.h` | IP 定位＋Open-Meteo 室外天氣、9×9 天氣圖示 |
 | `Buttons.h` | 兩組梯形按鍵（比例判斷、去彈跳、長按、連發） |
 | `Buzzer.h` | 非阻塞蜂鳴器節奏 |
 | `Settings.h` | NVS 設定 |

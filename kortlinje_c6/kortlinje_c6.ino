@@ -17,6 +17,7 @@
 #include "Panel.h"
 #include "Font5x7.h"
 #include "Climate.h"
+#include "Weather.h"
 #include "Buttons.h"
 #include "Buzzer.h"
 #include "Settings.h"
@@ -115,11 +116,19 @@ void drawPage(uint8_t page, const tm &t, bool valid) {
       Font::centered(s);
       break;
     }
-    case Settings::TEMPERATURE:
-      if (isnan(Climate::temperature)) snprintf(s, sizeof s, "--%cC", Font::DEGREE);
-      else snprintf(s, sizeof s, "%.1f%cC", Climate::temperature, Font::DEGREE);
-      Font::centered(s);
+    case Settings::TEMPERATURE: {
+      // 有天氣資料時左邊畫圖示；42 欄放不下「圖示 + 23.5°C」，所以省略 C
+      const bool icon = Weather::valid();
+      const char *unit = icon ? "" : "C";
+      if (isnan(Climate::temperature)) snprintf(s, sizeof s, "--%c%s", Font::DEGREE, unit);
+      else snprintf(s, sizeof s, "%.1f%c%s", Climate::temperature, Font::DEGREE, unit);
+      const int total = Weather::ICON_W + 2 + Font::width(s);
+      if (!icon || total > Panel::W) { Font::centered(s); break; }
+      const int x = (Panel::W - total) / 2;
+      Weather::draw(x);
+      Font::draw(x + Weather::ICON_W + 2, 1, s);
       break;
+    }
     case Settings::HUMIDITY:
       if (Climate::humidity < 0) Font::centered("--%RH");
       else { snprintf(s, sizeof s, "%d%%RH", Climate::humidity); Font::centered(s); }
@@ -344,19 +353,21 @@ void sendStatus() {
   String ticker = v.ticker;
   ticker.replace("\\", "\\\\");
   ticker.replace("\"", "\\\"");
-  char temp[12] = "null";
+  char temp[12] = "null", outdoor[12] = "null";
   if (!isnan(Climate::temperature)) snprintf(temp, sizeof temp, "%.1f", Climate::temperature);
-  char buf[640];
+  if (Weather::valid() && !isnan(Weather::outdoor)) snprintf(outdoor, sizeof outdoor, "%.1f", Weather::outdoor);
+  char buf[800];
   snprintf(buf, sizeof buf,
            "{\"time\":\"%s\",\"temperature\":%s,\"humidity\":%d,\"power\":%s,\"brightness\":%u,\"page\":%u,"
            "\"nightMode\":%u,\"night\":%s,\"use24h\":%s,\"keyClick\":%s,\"hourlyChime\":%s,\"alarmOn\":%s,"
            "\"alarm\":\"%02u:%02u\",\"ticker\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"u6ok\":%lu,\"u6fail\":%lu,"
-           "\"uptime\":%lu}",
+           "\"weather\":%d,\"isDay\":%s,\"outdoor\":%s,\"city\":\"%s\",\"uptime\":%lu}",
            tbuf, temp, Climate::humidity, userPower ? "true" : "false", v.brightness, v.page, v.night,
            night ? "true" : "false", v.use24h ? "true" : "false", v.keyClick ? "true" : "false",
            v.hourlyChime ? "true" : "false", v.alarmOn ? "true" : "false", v.alarmH, v.alarmM, ticker.c_str(),
            WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long)Climate::okCount,
-           (unsigned long)Climate::failCount, millis() / 1000UL);
+           (unsigned long)Climate::failCount, Weather::valid() ? (int)Weather::code : -1,
+           Weather::isDay ? "true" : "false", outdoor, Weather::city, millis() / 1000UL);
   server.send(200, "application/json", buf);
 }
 
@@ -389,6 +400,7 @@ void beginNetwork() {
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   configTzTime(TZ_INFO, NTP_1, NTP_2);
+  Weather::begin();
 
   server.on("/", [] { server.send_P(200, "text/html; charset=utf-8", WEB_PAGE); });
   server.on("/api/status", sendStatus);
