@@ -1,0 +1,69 @@
+#pragma once
+// 內建控制頁（不需要額外函式庫），透過 /api/status 與 /api/set 操作。
+const char WEB_PAGE[] PROGMEM = R"HTML(<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KORTLINJE</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f4f2;--card:#fff;--fg:#1b1b1b;--mute:#6b6b6b;--acc:#0058a3;--line:#ddd}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--card:#1d1d1d;--fg:#eee;--mute:#9a9a9a;--acc:#5aa0e6;--line:#333}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+.big{font-size:34px;font-variant-numeric:tabular-nums;font-weight:600}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;margin:8px 0}
+.mute{color:var(--mute);font-size:13px}
+input,select,button{font:inherit;padding:6px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+input[type=text]{flex:1;min-width:0}
+input[type=range]{flex:1}
+button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
+</style></head><body><main>
+<h1>KORTLINJE · ESP32-C6</h1>
+<div class="card">
+ <div class="big" id="time">--:--</div>
+ <div class="row"><span id="climate">溫度 -- · 濕度 --</span><span class="mute" id="net"></span></div>
+</div>
+<div class="card">
+ <div class="row"><label>顯示</label><select id="power"><option value="1">開</option><option value="0">關</option></select></div>
+ <div class="row"><label>亮度</label><input type="range" id="brightness" min="0" max="7"><span id="bv"></span></div>
+ <div class="row"><label>頁面</label><select id="page">
+  <option value="0">自動輪播</option><option value="1">時間</option><option value="2">日期</option>
+  <option value="3">星期</option><option value="4">溫度</option><option value="5">濕度</option><option value="6">跑馬燈</option></select></div>
+ <div class="row"><label>環境變暗時</label><select id="night">
+  <option value="0">不動作</option><option value="1">調到最暗</option><option value="2">關閉顯示</option></select></div>
+ <div class="row"><label>24 小時制</label><input type="checkbox" id="use24h"></div>
+ <div class="row"><label>按鍵聲</label><input type="checkbox" id="keyClick"></div>
+ <div class="row"><label>整點報時</label><input type="checkbox" id="hourlyChime"></div>
+</div>
+<div class="card">
+ <div class="row"><label>鬧鐘</label><input type="checkbox" id="alarmOn"><input type="time" id="alarm"></div>
+</div>
+<div class="card">
+ <div class="row"><input type="text" id="ticker" maxlength="95" placeholder="跑馬燈文字（英數）"><button id="saveTicker">儲存</button></div>
+ <div class="row"><input type="text" id="message" maxlength="95" placeholder="立即顯示一則訊息"><button id="send">顯示</button></div>
+</div>
+<p class="mute">按鍵：MODE 切頁 · 亮度鍵開關顯示（長按切換夜間行為）· +/− 亮度 · SET 設定鬧鐘（長按切換 12/24h）· ALARM 開關鬧鐘</p>
+</main><script>
+const $=id=>document.getElementById(id);let editing=0;
+async function set(p){await fetch('/api/set',{method:'POST',body:new URLSearchParams(p)});load();}
+async function load(){
+ const s=await (await fetch('/api/status')).json();
+ $('time').textContent=s.time;
+ $('climate').textContent='溫度 '+(s.temperature==null?'--':s.temperature.toFixed(1)+' °C')+' · 濕度 '+(s.humidity<0?'--':s.humidity+' %');
+ $('net').textContent=s.ip+' · RSSI '+s.rssi+(s.night?' · 夜間':'');
+ if(editing)return;
+ $('power').value=s.power?1:0;$('brightness').value=s.brightness;$('bv').textContent=s.brightness;
+ $('page').value=s.page;$('night').value=s.nightMode;
+ for(const k of ['use24h','keyClick','hourlyChime','alarmOn'])$(k).checked=s[k];
+ $('alarm').value=s.alarm;if(document.activeElement!==$('ticker'))$('ticker').value=s.ticker;
+}
+for(const k of ['power','page','night'])$(k).onchange=e=>set({[k]:e.target.value});
+$('brightness').oninput=e=>{editing=1;$('bv').textContent=e.target.value};
+$('brightness').onchange=e=>{editing=0;set({brightness:e.target.value})};
+for(const k of ['use24h','keyClick','hourlyChime','alarmOn'])$(k).onchange=e=>set({[k]:e.target.checked?1:0});
+$('alarm').onchange=e=>set({alarm:e.target.value});
+$('saveTicker').onclick=()=>set({ticker:$('ticker').value});
+$('send').onclick=()=>{set({message:$('message').value});$('message').value='';};
+load();setInterval(load,2000);
+</script></body></html>)HTML";

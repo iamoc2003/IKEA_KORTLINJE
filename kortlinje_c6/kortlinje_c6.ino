@@ -1,0 +1,463 @@
+// KORTLINJE × XIAO ESP32-C6 × 74HCT245
+//
+// 整合兩個專案：
+//   VIPnytt/Kortlinje（MIT）     — 拆 U3 的完整接管、U6 溫濕度協定、按鍵梯形比例、CdS、指示燈位址、8 段亮度
+//   kobebeefg/ikea-clock-lab     — XIAO ESP32-C6 腳位、VK1640 bit-bang 時序、LED 座標公式、按鍵實測電壓與長按邏輯
+// 74HCT245 把 3.3V 的 CLK/DATA 升成 5V，取代 ikea-clock-lab 換 D44 降壓的作法。
+//
+// 開發環境：Arduino IDE 2 + esp32 by Espressif 3.x，開發板選「XIAO_ESP32C6」。不需要額外函式庫。
+// 接線與材料見同層 README.md；使用者設定在 Config.h。
+
+#include <WiFi.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <ArduinoOTA.h>
+#include <time.h>
+#include "Config.h"
+#include "Panel.h"
+#include "Font5x7.h"
+#include "Climate.h"
+#include "Buttons.h"
+#include "Buzzer.h"
+#include "Settings.h"
+#include "WebPage.h"
+
+using Settings::v;
+
+enum Edit : uint8_t { EDIT_NONE, EDIT_HOUR, EDIT_MIN };
+
+WebServer server(80);
+bool netStarted = false;
+bool userPower = true;
+bool night = false;
+uint32_t lastLightMs = 0, lastCdsMs = 0, wakeUntil = 0;
+
+char message[128] = "";
+uint32_t messageStart = 0, messageMs = 0;
+uint32_t brightnessOverlayUntil = 0;
+
+Edit edit = EDIT_NONE;
+uint8_t editH = 7, editM = 0;
+uint32_t editTouched = 0;
+
+bool ringing = false;
+uint32_t ringStart = 0, snoozeUntil = 0;
+int32_t firedKey = -1, chimedKey = -1;
+
+uint32_t lastFullRefresh = 0;
+uint32_t otaProgress = 0;
+bool otaActive = false;
+
+// ───── 共用小工具 ─────
+bool localNow(tm &t) {
+  const time_t now = time(nullptr);
+  localtime_r(&now, &t);
+  return now > 1700000000;
+}
+
+void showMessage(const char *s, uint32_t ms) {
+  strlcpy(message, s, sizeof message);
+  const int w = Font::width(message);
+  messageStart = millis();
+  messageMs = ms + (w > Panel::W ? (w - Panel::W + 2) * 40 + 600 : 0);
+}
+
+void beepKey() {
+  if (v.keyClick && !ringing) Buzzer::play(Buzzer::CLICK);
+}
+
+void formatTime(char *s, size_t n, int h, int m, bool colon) {
+  if (!v.use24h) { h %= 12; if (h == 0) h = 12; }
+  snprintf(s, n, v.use24h ? "%02d%c%02d" : "%d%c%02d", h, colon ? ':' : ' ', m);
+}
+
+// ───── 畫面 ─────
+void drawBrightnessBar() {
+  for (int x = 3; x <= 38; ++x) { Panel::setPixel(x, 1); Panel::setPixel(x, 7); }
+  for (int y = 1; y <= 7; ++y) { Panel::setPixel(3, y); Panel::setPixel(38, y); }
+  const int fill = 5 + v.brightness * 32 / 7;
+  for (int x = 5; x <= fill; ++x)
+    for (int y = 3; y <= 5; ++y) Panel::setPixel(x, y);
+}
+
+void drawScrolling(const char *s, uint32_t elapsed) {
+  const int w = Font::width(s);
+  if (w <= Panel::W) { Font::centered(s); return; }
+  int offset = elapsed < 600 ? 0 : (elapsed - 600) / 40;
+  if (offset > w - Panel::W + 2) offset = w - Panel::W + 2;
+  Font::draw(1 - offset, 1, s);
+}
+
+void drawTicker() {
+  const int w = Font::width(v.ticker);
+  if (w <= Panel::W) { Font::centered(v.ticker); return; }
+  const int span = w + Panel::W;
+  Font::draw(Panel::W - (int)((millis() / 40) % span), 1, v.ticker);
+}
+
+void drawPage(uint8_t page, const tm &t, bool valid) {
+  char s[24];
+  switch (page) {
+    case Settings::CLOCK:
+      if (!valid) { Font::centered("--:--"); break; }
+      formatTime(s, sizeof s, t.tm_hour, t.tm_min, (millis() / 500) % 2 == 0);
+      Font::centered(s);
+      break;
+    case Settings::DATE:
+      if (!valid) { Font::centered("--/--"); break; }
+      snprintf(s, sizeof s, "%02d/%02d", t.tm_mon + 1, t.tm_mday);
+      Font::centered(s);
+      break;
+    case Settings::WEEKDAY: {
+      static const char *D[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+      if (!valid) { Font::centered("---"); break; }
+      snprintf(s, sizeof s, "%s %d", D[t.tm_wday], t.tm_mday);
+      Font::centered(s);
+      break;
+    }
+    case Settings::TEMPERATURE:
+      if (isnan(Climate::temperature)) snprintf(s, sizeof s, "--%cC", Font::DEGREE);
+      else snprintf(s, sizeof s, "%.1f%cC", Climate::temperature, Font::DEGREE);
+      Font::centered(s);
+      break;
+    case Settings::HUMIDITY:
+      if (Climate::humidity < 0) Font::centered("--%RH");
+      else { snprintf(s, sizeof s, "%d%%RH", Climate::humidity); Font::centered(s); }
+      break;
+    case Settings::TICKER:
+      drawTicker();
+      break;
+  }
+}
+
+uint8_t autoPage() {
+  // 時間 15 秒 → 溫度 3 秒 → 濕度 3 秒 → 日期 3 秒（沒有感測值就跳過）
+  const bool climate = !isnan(Climate::temperature);
+  const uint32_t cycle = climate ? 24000 : 18000;
+  const uint32_t p = millis() % cycle;
+  if (p < 15000) return Settings::CLOCK;
+  if (climate && p < 18000) return Settings::TEMPERATURE;
+  if (climate && p < 21000) return Settings::HUMIDITY;
+  return Settings::DATE;
+}
+
+void render() {
+  tm t;
+  const bool valid = localNow(t);
+  const uint32_t now = millis();
+  Panel::clear();
+
+  if (otaActive) {
+    Font::draw(1, 1, "OTA");
+    for (int x = 20; x < 20 + (int)(otaProgress * 21 / 100); ++x)
+      for (int y = 3; y <= 5; ++y) Panel::setPixel(x, y);
+  } else if (edit != EDIT_NONE) {
+    char s[12];
+    const bool blink = (now / 300) % 2 == 0 || now - editTouched < 400;
+    snprintf(s, sizeof s, "%02d:%02d", editH, editM);
+    if (!blink) { if (edit == EDIT_HOUR) { s[0] = ' '; s[1] = ' '; } else { s[3] = ' '; s[4] = ' '; } }
+    Font::centered(s);
+  } else if (ringing) {
+    if ((now / 400) % 2 == 0) drawPage(Settings::CLOCK, t, valid);
+  } else if ((int32_t)(brightnessOverlayUntil - now) > 0) {
+    drawBrightnessBar();
+  } else if (message[0] && now - messageStart < messageMs) {
+    drawScrolling(message, now - messageStart);
+  } else {
+    message[0] = 0;
+    drawPage(v.page == Settings::AUTO ? autoPage() : v.page, t, valid);
+  }
+
+  // 指示燈
+  const bool pm = valid && !v.use24h && t.tm_hour >= 12;
+  Panel::setSymbol(Panel::AM, valid && !v.use24h && !pm);
+  Panel::setSymbol(Panel::PM, pm);
+  Panel::setSymbol(Panel::ALARM1, v.alarmOn || edit != EDIT_NONE);
+  Panel::setSymbol(Panel::SNOOZE, snoozeUntil != 0);
+  Panel::setSymbol(Panel::STATUS, WiFi.status() == WL_CONNECTED);
+
+  // 夜間：調暗或關閉；鬧鐘響、OTA、按鍵喚醒時強制亮
+  const bool forceOn = ringing || otaActive || (int32_t)(wakeUntil - now) > 0;
+  Panel::brightness = (night && v.night == Settings::NIGHT_DIM && !forceOn) ? 0 : v.brightness;
+  Panel::power = forceOn || (userPower && !(night && v.night == Settings::NIGHT_OFF));
+
+  const bool full = now - lastFullRefresh > 10000;
+  if (full) lastFullRefresh = now;
+  Panel::flush(full);
+}
+
+// ───── 鬧鐘 ─────
+void startRing() {
+  ringing = true;
+  ringStart = millis();
+  snoozeUntil = 0;
+  Buzzer::play(Buzzer::ALARM, true);
+}
+void stopRing(bool snooze) {
+  ringing = false;
+  Buzzer::stop();
+  snoozeUntil = snooze ? (millis() + 9 * 60000UL) | 1 : 0;
+  showMessage(snooze ? "ZZZ 9" : "OFF", 1200);
+}
+
+void handleAlarm() {
+  tm t;
+  if (!localNow(t)) return;
+  const int32_t key = t.tm_yday * 1440 + t.tm_hour * 60 + t.tm_min;
+  if (!ringing && v.alarmOn && edit == EDIT_NONE && t.tm_hour == v.alarmH && t.tm_min == v.alarmM && key != firedKey) {
+    firedKey = key;
+    startRing();
+  }
+  if (!ringing && snoozeUntil && (int32_t)(millis() - snoozeUntil) >= 0) startRing();
+  if (ringing && millis() - ringStart > 10 * 60000UL) stopRing(false);  // 響 10 分鐘自動停
+  if (v.hourlyChime && !ringing && !night && t.tm_min == 0 && t.tm_sec < 2 && key != chimedKey) {
+    chimedKey = key;
+    Buzzer::play(Buzzer::CHIME);
+  }
+}
+
+// ───── 按鍵 ─────
+void finishEdit(bool save) {
+  if (save) {
+    v.alarmH = editH; v.alarmM = editM; v.alarmOn = true;
+    Settings::save();
+    char s[16]; snprintf(s, sizeof s, "ON %02d:%02d", v.alarmH, v.alarmM);
+    showMessage(s, 1500);
+  }
+  edit = EDIT_NONE;
+}
+
+void onButton(Buttons::Event ev) {
+  using namespace Buttons;
+  Serial.printf("[KEY] %s %s（rear %u mV / top %u mV）\n", name(ev.key),
+                ev.kind == LONG ? "長按" : ev.kind == REPEAT ? "連發" : "短按", rear.lastMv, top.lastMv);
+  const uint32_t now = millis();
+  const bool wasDark = !Panel::power;
+  wakeUntil = now + 10000;
+
+  if (ringing || snoozeUntil) {  // 鬧鐘中：貪睡鍵貪睡，其他鍵關閉
+    if (ringing && ev.key == SNOOZE) stopRing(true);
+    else if (ev.kind != REPEAT) stopRing(false);
+    return;
+  }
+  if (wasDark && ev.key != BRIGHTNESS) return;  // 夜間關閉時，第一次按鍵只喚醒
+  beepKey();
+
+  if (edit != EDIT_NONE) {
+    editTouched = now;
+    const int d = ev.key == PLUS ? 1 : ev.key == MINUS ? -1 : 0;
+    if (d && edit == EDIT_HOUR) editH = (editH + 24 + d) % 24;
+    if (d && edit == EDIT_MIN) editM = (editM + 60 + d * (ev.kind == REPEAT ? 5 : 1)) % 60;
+    if (ev.key == SET) { if (edit == EDIT_HOUR) edit = EDIT_MIN; else finishEdit(true); }
+    if (ev.key == ALARM) { finishEdit(false); showMessage("CANCEL", 1000); }
+    return;
+  }
+
+  char s[24];
+  switch (ev.key) {
+    case CYCLE:
+      if (ev.kind == LONG) {
+        snprintf(s, sizeof s, "IP %s", WiFi.localIP().toString().c_str());
+        showMessage(s, 1500);
+      } else {
+        v.page = (v.page + 1) % Settings::PAGE_COUNT;
+        Settings::save();
+        showMessage(Settings::PAGE_NAMES[v.page], 800);
+      }
+      break;
+    case BRIGHTNESS:
+      if (ev.kind == LONG) {
+        v.night = (v.night + 1) % 3;
+        Settings::save();
+        static const char *N[] = {"NIGHT -", "NIGHT DIM", "NIGHT OFF"};
+        userPower = true;
+        showMessage(N[v.night], 1500);
+      } else if (!wasDark || !userPower) {
+        userPower = !userPower;
+      }
+      break;
+    case PLUS:
+    case MINUS:
+      userPower = true;
+      if (ev.key == PLUS && v.brightness < 7) ++v.brightness;
+      if (ev.key == MINUS && v.brightness > 0) --v.brightness;
+      Settings::save();
+      brightnessOverlayUntil = now + 1200;
+      break;
+    case SET:
+      if (ev.kind == LONG) {
+        v.use24h = !v.use24h;
+        Settings::save();
+        showMessage(v.use24h ? "24H" : "12H", 1000);
+      } else {
+        edit = EDIT_HOUR; editH = v.alarmH; editM = v.alarmM; editTouched = now;
+      }
+      break;
+    case ALARM:
+      if (ev.kind == LONG) {
+        v.hourlyChime = !v.hourlyChime;
+        Settings::save();
+        showMessage(v.hourlyChime ? "CHIME ON" : "CHIME OFF", 1200);
+      } else {
+        v.alarmOn = !v.alarmOn;
+        Settings::save();
+        snprintf(s, sizeof s, v.alarmOn ? "ON %02d:%02d" : "OFF", v.alarmH, v.alarmM);
+        showMessage(s, 1500);
+      }
+      break;
+    case SNOOZE:
+      if (isnan(Climate::temperature)) showMessage("NO SENSOR", 1200);
+      else {
+        snprintf(s, sizeof s, "%.1f%cC %d%%", Climate::temperature, Font::DEGREE, Climate::humidity);
+        showMessage(s, 1500);
+      }
+      break;
+    case BELL:
+      if (ev.kind == LONG) {
+        v.keyClick = !v.keyClick;
+        Settings::save();
+        showMessage(v.keyClick ? "BEEP ON" : "BEEP OFF", 1200);
+      } else {
+        Buzzer::play(Buzzer::CHIME);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+// ───── CdS 環境光 ─────
+void handleLight() {
+  if (!USE_CDS || millis() - lastCdsMs < 200) return;
+  lastCdsMs = millis();
+  const bool high = analogReadMilliVolts(PIN_CDS) > CDS_THRESHOLD_MV;
+  if (high == CDS_LIGHT_HIGH) { lastLightMs = millis(); night = false; }
+  else if (millis() - lastLightMs > NIGHT_DELAY_S * 1000UL) night = true;
+}
+
+// ───── 網路 ─────
+void sendStatus() {
+  tm t;
+  const bool valid = localNow(t);
+  char tbuf[24] = "--:--:--";
+  if (valid) strftime(tbuf, sizeof tbuf, "%Y-%m-%d %H:%M:%S", &t);
+  String ticker = v.ticker;
+  ticker.replace("\\", "\\\\");
+  ticker.replace("\"", "\\\"");
+  char temp[12] = "null";
+  if (!isnan(Climate::temperature)) snprintf(temp, sizeof temp, "%.1f", Climate::temperature);
+  char buf[640];
+  snprintf(buf, sizeof buf,
+           "{\"time\":\"%s\",\"temperature\":%s,\"humidity\":%d,\"power\":%s,\"brightness\":%u,\"page\":%u,"
+           "\"nightMode\":%u,\"night\":%s,\"use24h\":%s,\"keyClick\":%s,\"hourlyChime\":%s,\"alarmOn\":%s,"
+           "\"alarm\":\"%02u:%02u\",\"ticker\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"u6ok\":%lu,\"u6fail\":%lu,"
+           "\"uptime\":%lu}",
+           tbuf, temp, Climate::humidity, userPower ? "true" : "false", v.brightness, v.page, v.night,
+           night ? "true" : "false", v.use24h ? "true" : "false", v.keyClick ? "true" : "false",
+           v.hourlyChime ? "true" : "false", v.alarmOn ? "true" : "false", v.alarmH, v.alarmM, ticker.c_str(),
+           WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long)Climate::okCount,
+           (unsigned long)Climate::failCount, millis() / 1000UL);
+  server.send(200, "application/json", buf);
+}
+
+void handleSet() {
+  auto has = [](const char *k) { return server.hasArg(k); };
+  auto num = [](const char *k) { return (int)server.arg(k).toInt(); };
+  if (has("power")) userPower = num("power") != 0;
+  if (has("brightness")) v.brightness = constrain(num("brightness"), 0, 7);
+  if (has("page")) v.page = constrain(num("page"), 0, Settings::PAGE_COUNT - 1);
+  if (has("night")) v.night = constrain(num("night"), 0, 2);
+  if (has("use24h")) v.use24h = num("use24h") != 0;
+  if (has("keyClick")) v.keyClick = num("keyClick") != 0;
+  if (has("hourlyChime")) v.hourlyChime = num("hourlyChime") != 0;
+  if (has("alarmOn")) v.alarmOn = num("alarmOn") != 0;
+  if (has("alarm")) {
+    const String a = server.arg("alarm");
+    const int c = a.indexOf(':');
+    if (c > 0) { v.alarmH = constrain(a.substring(0, c).toInt(), 0, 23); v.alarmM = constrain(a.substring(c + 1).toInt(), 0, 59); }
+  }
+  if (has("ticker")) strlcpy(v.ticker, server.arg("ticker").c_str(), sizeof v.ticker);
+  if (has("message")) showMessage(server.arg("message").c_str(), 3000);
+  Settings::save();
+  server.send(200, "application/json", "{\"ok\":true}");
+}
+
+void beginNetwork() {
+  if (strlen(WIFI_SSID) == 0) return;
+  WiFi.setHostname(HOSTNAME);  // 必須在 WiFi.mode() 之前
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  configTzTime(TZ_INFO, NTP_1, NTP_2);
+
+  server.on("/", [] { server.send_P(200, "text/html; charset=utf-8", WEB_PAGE); });
+  server.on("/api/status", sendStatus);
+  server.on("/api/set", handleSet);
+
+  ArduinoOTA.setHostname(HOSTNAME);
+  ArduinoOTA.setPassword(OTA_PASS);
+  ArduinoOTA.onStart([] { otaActive = true; Buzzer::stop(); });
+  ArduinoOTA.onProgress([](unsigned int done, unsigned int total) {
+    otaProgress = total ? done * 100UL / total : 0;
+    static uint32_t last = 0;
+    if (millis() - last > 100) { last = millis(); render(); }
+  });
+  ArduinoOTA.onEnd([] { otaProgress = 100; render(); });
+  ArduinoOTA.onError([](ota_error_t) { otaActive = false; });
+}
+
+void handleNetwork() {
+  if (strlen(WIFI_SSID) == 0) return;
+  if (!netStarted && WiFi.status() == WL_CONNECTED) {
+    netStarted = true;
+    MDNS.begin(HOSTNAME);
+    MDNS.addService("http", "tcp", 80);
+    server.begin();
+    ArduinoOTA.begin();
+    Serial.printf("[NET] %s → http://%s.local/ （%s）\n", WIFI_SSID, HOSTNAME, WiFi.localIP().toString().c_str());
+  }
+  if (netStarted) {
+    server.handleClient();
+    ArduinoOTA.handle();
+  }
+}
+
+// ───── 主程式 ─────
+void setup() {
+  Serial.begin(115200);
+  Panel::begin();
+  Settings::begin();
+  Buzzer::begin();
+  Climate::begin();
+  Buttons::begin();
+  if (USE_CDS) analogSetPinAttenuation(PIN_CDS, ADC_11db);
+  lastLightMs = millis();
+
+  // 開機燈泡測試：全亮 0.6 秒，方便確認三個區塊與 6 顆指示燈都有接好
+  Panel::brightness = v.brightness;
+  Panel::fill(true);
+  for (int s = 0; s < 6; ++s) Panel::setSymbol((Panel::Symbol)s, true);
+  Panel::flush(true);
+  delay(600);
+
+  beginNetwork();
+  showMessage(strlen(WIFI_SSID) ? "WIFI.." : "OFFLINE", 1500);
+  Serial.println("[BOOT] KORTLINJE ESP32-C6 ready");
+}
+
+void loop() {
+  handleNetwork();
+  if (otaActive) return;
+
+  Buttons::Event ev;
+  if (Buttons::poll(ev)) onButton(ev);
+
+  if (edit != EDIT_NONE && millis() - editTouched > 15000) finishEdit(true);
+
+  Climate::handle();
+  handleLight();
+  handleAlarm();
+  Buzzer::handle();
+  render();
+  delay(5);
+}
