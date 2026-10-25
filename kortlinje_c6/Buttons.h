@@ -32,6 +32,8 @@ Ladder top{PIN_BTN_TOP, SNOOZE, BELL, BRIGHTNESS, CYCLE, 3300, NONE, NONE, 0, 0,
 uint32_t lastSampleMs = 0;
 
 bool repeats(Key k) { return k == PLUS || k == MINUS; }
+// 沒有長按功能的鍵（+/−、貪睡）按下就觸發；其他鍵要等放開才知道是短按還是長按
+bool firesOnPress(Key k) { return repeats(k) || k == SNOOZE; }
 
 Key classify(Ladder &l, uint16_t mv) {
   if (mv > l.idle) l.idle = mv;  // 學習實際的閒置電壓
@@ -47,18 +49,19 @@ Key classify(Ladder &l, uint16_t mv) {
 bool update(Ladder &l, uint32_t ms, Event &ev) {
   l.lastMv = analogReadMilliVolts(l.pin);
   const Key k = classify(l, l.lastMv);
+  if (k == UNKNOWN) return false;  // 按下／放開途中的過渡電壓：略過，不重新計時去彈跳
   if (k != l.candidate) { l.candidate = k; l.since = ms; }
-  if (ms - l.since < 40 || k == UNKNOWN) return false;  // 40 ms 去彈跳
+  if (ms - l.since < 20) return false;  // 20 ms 去彈跳
 
   if (k == NONE) {
     const Key released = l.held;
     l.held = NONE;
-    if (released != NONE && !l.longSent && !repeats(released)) { ev = {released, SHORT}; return true; }
+    if (released != NONE && !l.longSent && !firesOnPress(released)) { ev = {released, SHORT}; return true; }
     return false;
   }
   if (l.held == NONE) {  // 新按下
     l.held = k; l.pressedAt = l.repeatedAt = ms; l.longSent = false;
-    if (repeats(k)) { ev = {k, SHORT}; return true; }
+    if (firesOnPress(k)) { ev = {k, SHORT}; return true; }
     return false;
   }
   if (k != l.held) return false;
@@ -80,10 +83,10 @@ void begin() {
   }
 }
 
-// 每 10 ms 取樣一次；有事件時回傳 true
+// 每 5 ms 取樣一次；有事件時回傳 true
 bool poll(Event &ev) {
   const uint32_t ms = millis();
-  if (ms - lastSampleMs < 10) return false;
+  if (ms - lastSampleMs < 5) return false;
   lastSampleMs = ms;
   if (update(rear, ms, ev)) return true;
   return update(top, ms, ev);
