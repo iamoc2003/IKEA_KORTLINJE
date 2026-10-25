@@ -394,14 +394,14 @@ void sendStatus() {
            "\"nightMode\":%u,\"night\":%s,\"use24h\":%s,\"keyClick\":%s,\"hourlyChime\":%s,\"alarmOn\":%s,"
            "\"alarm\":\"%02u:%02u\",\"alarm2On\":%s,\"alarm2\":\"%02u:%02u\","
            "\"ticker\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"u6ok\":%lu,\"u6fail\":%lu,"
-           "\"weather\":%d,\"isDay\":%s,\"outdoor\":%s,\"city\":\"%s\",\"uptime\":%lu}",
+           "\"weather\":%d,\"isDay\":%s,\"outdoor\":%s,\"city\":\"%s\",\"volume\":%u,\"uptime\":%lu}",
            tbuf, temp, Climate::humidity, userPower ? "true" : "false", v.brightness, v.page, v.night,
            night ? "true" : "false", v.use24h ? "true" : "false", v.keyClick ? "true" : "false",
            v.hourlyChime ? "true" : "false", v.alarms[0].on ? "true" : "false", v.alarms[0].h, v.alarms[0].m,
            v.alarms[1].on ? "true" : "false", v.alarms[1].h, v.alarms[1].m, ticker.c_str(),
            WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long)Climate::okCount,
            (unsigned long)Climate::failCount, Weather::valid() ? (int)Weather::code : -1,
-           Weather::isDay ? "true" : "false", outdoor, Weather::city, millis() / 1000UL);
+           Weather::isDay ? "true" : "false", outdoor, Weather::city, v.volume, millis() / 1000UL);
   server.send(200, "application/json", buf);
 }
 
@@ -414,6 +414,11 @@ void handleSet() {
   if (has("night")) v.night = constrain(num("night"), 0, 2);
   if (has("use24h")) v.use24h = num("use24h") != 0;
   if (has("keyClick")) v.keyClick = num("keyClick") != 0;
+  if (has("volume")) {
+    v.volume = constrain(num("volume"), 0, Buzzer::MAX_VOLUME);
+    Buzzer::setVolume(v.volume);
+    if (!ringing) Buzzer::play(Buzzer::CHIME);  // 試聽
+  }
   if (has("hourlyChime")) v.hourlyChime = num("hourlyChime") != 0;
   // 第 1 組：alarmOn / alarm；第 2 組：alarm2On / alarm2
   for (uint8_t i = 0; i < Settings::ALARMS; ++i) {
@@ -479,6 +484,7 @@ void setup() {
   Panel::begin();
   Settings::begin();
   Buzzer::begin();
+  Buzzer::setVolume(v.volume);
   Climate::begin();
   Buttons::begin();
   if (USE_CDS) analogSetPinAttenuation(PIN_CDS, ADC_11db);

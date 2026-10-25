@@ -143,7 +143,7 @@ HCT 系列的輸入門檻固定在 2.0V，3.3V 輸入綽綽有餘，輸出則拉
 開啟 `http://kortlinje.local/`（或直接輸入 IP）即可：
 
 - `GET /api/status`：取得時間、溫濕度、室外天氣（`weather` = WMO 代碼、`isDay`、`outdoor`、`city`）、所有設定、U6 讀取成功／失敗次數（JSON）
-- `POST /api/set`：參數可用 `power`、`brightness`、`page`、`night`、`use24h`、`keyClick`、`hourlyChime`、`alarmOn`、`alarm=07:30`（第 1 組）、`alarm2On`、`alarm2=08:00`（第 2 組）、`ticker`、`message`
+- `POST /api/set`：參數可用 `power`、`brightness`、`page`、`night`、`use24h`、`keyClick`、`volume`（蜂鳴器音量 0–10，0 = 靜音）、`hourlyChime`、`alarmOn`、`alarm=07:30`（第 1 組）、`alarm2On`、`alarm2=08:00`（第 2 組）、`ticker`、`message`
 
 ```bash
 curl -d "message=Hello" http://kortlinje.local/api/set

@@ -17,10 +17,21 @@ bool loopSeq = false;
 uint32_t stepStart = 0;
 uint16_t current = 0;
 
+// 音量 0–10：用 PWM 工作週期控制（8 位元，128 = 50% 最大聲），聽感接近對數所以用表
+constexpr uint8_t MAX_VOLUME = 10;
+const uint8_t DUTY[MAX_VOLUME + 1] = {0, 13, 26, 38, 51, 64, 77, 90, 102, 115, 128};
+uint8_t volume = MAX_VOLUME;
+
 void tone(uint16_t hz) {
   if (hz == current) return;
   ledcWriteTone(PIN_BUZ, hz);
+  if (hz) ledcWrite(PIN_BUZ, DUTY[volume]);
   current = hz;
+}
+
+void setVolume(uint8_t vol) {
+  volume = vol > MAX_VOLUME ? MAX_VOLUME : vol;
+  if (current) ledcWrite(PIN_BUZ, DUTY[volume]);
 }
 
 void begin() {

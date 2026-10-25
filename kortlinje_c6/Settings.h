@@ -22,6 +22,8 @@ struct Values {
   bool hourlyChime = false;
   Alarm alarms[ALARMS] = {{false, 7, 0}, {false, 8, 0}};
   char ticker[96] = "Hej KORTLINJE";
+  // 新欄位一律加在最後：讀到較短的舊存檔時，後面的欄位保留預設值
+  uint8_t volume = 10;  // 蜂鳴器音量 0–10
 };
 
 // 舊版（只有一組鬧鐘）的存檔格式，讀到時轉成第 1 組鬧鐘
@@ -39,8 +41,10 @@ void save() { prefs.putBytes("v2", &v, sizeof(Values)); }
 
 void begin() {
   prefs.begin("kortlinje", false);
-  if (prefs.getBytesLength("v2") == sizeof(Values)) {
-    prefs.getBytes("v2", &v, sizeof(Values));
+  // 最早的 v2 存檔到 ticker 為止（沒有 volume）
+  const size_t n = prefs.getBytesLength("v2");
+  if (n >= offsetof(Values, volume) && n <= sizeof(Values)) {
+    prefs.getBytes("v2", &v, n);
   } else if (prefs.getBytesLength("v1") == sizeof(ValuesV1)) {
     ValuesV1 o;
     prefs.getBytes("v1", &o, sizeof o);
@@ -54,6 +58,7 @@ void begin() {
   v.ticker[sizeof(v.ticker) - 1] = 0;
   if (v.brightness > 7) v.brightness = 4;
   if (v.page >= PAGE_COUNT) v.page = AUTO;
+  if (v.volume > 10) v.volume = 10;
   for (Alarm &a : v.alarms) { a.h %= 24; a.m %= 60; }
 }
 }  // namespace Settings
