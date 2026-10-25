@@ -22,6 +22,8 @@
 #endif
 #include "Climate.h"
 #include "Weather.h"
+#include "Dance.h"
+#include "Scene.h"
 #include "Buttons.h"
 #include "Buzzer.h"
 #include "Settings.h"
@@ -183,6 +185,8 @@ void render() {
     Font::centered(s);
   } else if (ringing) {
     if ((now / 400) % 2 == 0) drawPage(Settings::CLOCK, t, valid);
+  } else if (Scene::running(now)) {
+    Scene::draw(now);
   } else if ((int32_t)(brightnessOverlayUntil - now) > 0) {
     drawBrightnessBar();
   } else if (message[0] && now - messageStart < messageMs) {
@@ -209,6 +213,15 @@ void render() {
   const bool full = now - lastFullRefresh > 10000;
   if (full) lastFullRefresh = now;
   Panel::flush(full);
+}
+
+// 整點動畫，播完接著顯示整點時間（訊息在動畫期間被蓋住，動畫結束才露出來）
+void playScene(int hour) {
+  if (!HOURLY_SCENE) return;
+  Scene::start(hour);
+  char s[12];
+  formatTime(s, sizeof s, hour, 0, true);
+  showMessage(s, Scene::LENGTH_MS + 1500);
 }
 
 // ───── 鬧鐘 ─────
@@ -240,6 +253,7 @@ void handleAlarm() {
   if (v.hourlyChime && !ringing && !night && t.tm_min == 0 && t.tm_sec < 2 && key != chimedKey) {
     chimedKey = key;
     Buzzer::play(Buzzer::CHIME);
+    playScene(t.tm_hour);
   }
 }
 
@@ -267,6 +281,11 @@ void onButton(Buttons::Event ev) {
   const bool wasDark = !Panel::power;
   wakeUntil = now + 10000;
 
+  if (Scene::running(now)) {  // 動畫中按任何鍵都只是跳過動畫
+    Scene::stop();
+    message[0] = 0;
+    return;
+  }
   if (ringing || snoozeUntil) {  // 鬧鐘中：貪睡鍵貪睡，其他鍵關閉
     if (ringing && ev.key == SNOOZE) stopRing(true);
     else if (ev.kind != REPEAT) stopRing(false);
@@ -358,8 +377,10 @@ void onButton(Buttons::Event ev) {
         v.keyClick = !v.keyClick;
         Settings::save();
         showMessage(v.keyClick ? "BEEP ON" : "BEEP OFF", 1200);
-      } else {
+      } else {  // 試聽報時：聲音＋這個小時的整點動畫
         Buzzer::play(Buzzer::CHIME);
+        tm t;
+        if (localNow(t)) playScene(t.tm_hour);
       }
       break;
     default:
@@ -433,6 +454,7 @@ void handleSet() {
   }
   if (has("ticker")) strlcpy(v.ticker, server.arg("ticker").c_str(), sizeof v.ticker);
   if (has("message")) showMessage(server.arg("message").c_str(), 3000);
+  if (has("scene")) playScene(constrain(num("scene"), 0, 23));  // 預覽某個整點的動畫
   Settings::save();
   server.send(200, "application/json", "{\"ok\":true}");
 }
@@ -497,7 +519,8 @@ void setup() {
   Panel::flush(true);
   delay(600);
 
-  beginNetwork();
+  beginNetwork();  // Wi-Fi 在背景連線，同時播開機動畫
+  if (BOOT_DANCE) Dance::play();
   showMessage(strlen(WIFI_SSID) ? "WIFI.." : "OFFLINE", 1500);
   Serial.println("[BOOT] KORTLINJE ESP32-C6 ready");
 }

@@ -37,6 +37,7 @@ button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
  <div class="row"><label>音量</label><input type="range" id="volume" min="0" max="10"><span id="vv"></span></div>
  <div class="row"><label>按鍵聲</label><input type="checkbox" id="keyClick"></div>
  <div class="row"><label>整點報時</label><input type="checkbox" id="hourlyChime"></div>
+ <div class="row"><label>預覽整點動畫</label><select id="sceneHour"></select><button id="playScene">播放</button></div>
 </div>
 <div class="card">
  <div class="row"><label>鬧鐘 1</label><input type="checkbox" id="alarmOn"><input type="time" id="alarm"></div>
@@ -73,5 +74,9 @@ for(const k of ['use24h','keyClick','hourlyChime','alarmOn','alarm2On'])$(k).onc
 for(const k of ['alarm','alarm2'])$(k).onchange=e=>set({[k]:e.target.value});
 $('saveTicker').onclick=()=>set({ticker:$('ticker').value});
 $('send').onclick=()=>{set({message:$('message').value});$('message').value='';};
+const SCENES=['煙火','睡覺','睡覺','睡覺','睡覺','日出','日出','起床','上班','工作','咖啡','工作','午餐','工作','工作','下午茶','運動','下班','日落','晚餐','跳舞','跳舞','星空','睡覺'];
+SCENES.forEach((n,h)=>$('sceneHour').add(new Option(String(h).padStart(2,'0')+':00 '+n,h)));
+$('sceneHour').value=new Date().getHours();
+$('playScene').onclick=()=>set({scene:$('sceneHour').value});
 load();setInterval(load,2000);
 </script></body></html>)HTML";

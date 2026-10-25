@@ -42,6 +42,8 @@
 #define BUZZER_HZ      4096    // Kortlinje 蜂鳴器測試頻率
 #define CLIMATE_PERIOD_S 30    // U6 溫濕度讀取週期
 #define TEMP_OFFSET_C  0.0f    // 溫度校正（機殼內通常偏高）
+#define BOOT_DANCE     true    // 開機時播放線條小人跳舞動畫（約 3.5 秒）
+#define HOURLY_SCENE   true    // 整點報時時播放該時段的動畫（約 3.6 秒，按任意鍵跳過）
 #define USE_WEATHER    true    // 天氣頁：室外天氣圖示＋室外溫度（需要 Wi-Fi）
 #define WEATHER_PERIOD_MIN 15  // 天氣更新週期（分鐘）
 #define WEATHER_LAT    NAN     // 手動指定位置（例如 25.033 / 121.565）；NAN = 依公開 IP 自動定位
