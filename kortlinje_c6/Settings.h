@@ -3,9 +3,9 @@
 #include <Preferences.h>
 
 namespace Settings {
-enum Page : uint8_t { AUTO, CLOCK, DATE, WEEKDAY, TEMPERATURE, HUMIDITY, TICKER, PAGE_COUNT };
+enum Page : uint8_t { AUTO, CLOCK, DATE, WEEKDAY, TEMPERATURE, WEATHER, HUMIDITY, TICKER, PAGE_COUNT };
 enum Night : uint8_t { NIGHT_NONE, NIGHT_DIM, NIGHT_OFF };
-const char *PAGE_NAMES[] = {"AUTO", "CLOCK", "DATE", "DAY", "TEMP", "HUMI", "TEXT"};
+const char *PAGE_NAMES[] = {"AUTO", "CLOCK", "DATE", "DAY", "INDOOR", "WEATHER", "HUMI", "TEXT"};
 
 struct Values {
   uint8_t brightness = 4;     // 0–7

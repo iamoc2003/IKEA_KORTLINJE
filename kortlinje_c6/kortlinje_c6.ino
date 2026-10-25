@@ -15,7 +15,11 @@
 #include <time.h>
 #include "Config.h"
 #include "Panel.h"
+#if FONT_9X6
+#include "Font9x6.h"
+#else
 #include "Font5x7.h"
+#endif
 #include "Climate.h"
 #include "Weather.h"
 #include "Buttons.h"
@@ -86,14 +90,14 @@ void drawScrolling(const char *s, uint32_t elapsed) {
   if (w <= Panel::W) { Font::centered(s); return; }
   int offset = elapsed < 600 ? 0 : (elapsed - 600) / 40;
   if (offset > w - Panel::W + 2) offset = w - Panel::W + 2;
-  Font::draw(1 - offset, 1, s);
+  Font::draw(1 - offset, Font::TOP, s);
 }
 
 void drawTicker() {
   const int w = Font::width(v.ticker);
   if (w <= Panel::W) { Font::centered(v.ticker); return; }
   const int span = w + Panel::W;
-  Font::draw(Panel::W - (int)((millis() / 40) % span), 1, v.ticker);
+  Font::draw(Panel::W - (int)((millis() / 40) % span), Font::TOP, v.ticker);
 }
 
 void drawPage(uint8_t page, const tm &t, bool valid) {
@@ -116,17 +120,21 @@ void drawPage(uint8_t page, const tm &t, bool valid) {
       Font::centered(s);
       break;
     }
-    case Settings::TEMPERATURE: {
-      // 有天氣資料時左邊畫圖示；42 欄放不下「圖示 + 23.5°C」，所以省略 C
-      const bool icon = Weather::valid();
-      const char *unit = icon ? "" : "C";
-      if (isnan(Climate::temperature)) snprintf(s, sizeof s, "--%c%s", Font::DEGREE, unit);
-      else snprintf(s, sizeof s, "%.1f%c%s", Climate::temperature, Font::DEGREE, unit);
-      const int total = Weather::ICON_W + 2 + Font::width(s);
-      if (!icon || total > Panel::W) { Font::centered(s); break; }
-      const int x = (Panel::W - total) / 2;
+    case Settings::TEMPERATURE:
+      if (isnan(Climate::temperature)) snprintf(s, sizeof s, "--%cC", Font::DEGREE);
+      else snprintf(s, sizeof s, "%.1f%cC", Climate::temperature, Font::DEGREE);
+      Font::centered(s);
+      break;
+    case Settings::WEATHER: {
+      // 左邊天氣圖示、右邊室外溫度；42 欄放不下「圖示 + 23.5°C」，所以省略 C，太寬時再去掉小數
+      if (!Weather::valid()) { Font::centered("WX --"); break; }
+      const float t = Weather::outdoor;
+      if (isnan(t)) snprintf(s, sizeof s, "--%c", Font::DEGREE);
+      else snprintf(s, sizeof s, "%.1f%c", t, Font::DEGREE);
+      if (Weather::ICON_W + 2 + Font::width(s) > Panel::W) snprintf(s, sizeof s, "%.0f%c", t, Font::DEGREE);
+      const int x = (Panel::W - Weather::ICON_W - 2 - Font::width(s)) / 2;
       Weather::draw(x);
-      Font::draw(x + Weather::ICON_W + 2, 1, s);
+      Font::draw(x + Weather::ICON_W + 2, Font::TOP, s);
       break;
     }
     case Settings::HUMIDITY:
@@ -140,13 +148,18 @@ void drawPage(uint8_t page, const tm &t, bool valid) {
 }
 
 uint8_t autoPage() {
-  // 時間 15 秒 → 溫度 3 秒 → 濕度 3 秒 → 日期 3 秒（沒有感測值就跳過）
-  const bool climate = !isnan(Climate::temperature);
-  const uint32_t cycle = climate ? 24000 : 18000;
-  const uint32_t p = millis() % cycle;
+  // 時間 15 秒 → 室內溫度 3 秒 → 濕度 3 秒 → 天氣 3 秒 → 日期 3 秒（沒有資料的頁面跳過）
+  const bool climate = !isnan(Climate::temperature), weather = Weather::valid();
+  const uint32_t cycle = 18000 + (climate ? 6000 : 0) + (weather ? 3000 : 0);
+  uint32_t p = millis() % cycle;
   if (p < 15000) return Settings::CLOCK;
-  if (climate && p < 18000) return Settings::TEMPERATURE;
-  if (climate && p < 21000) return Settings::HUMIDITY;
+  p -= 15000;
+  if (climate) {
+    if (p < 3000) return Settings::TEMPERATURE;
+    if (p < 6000) return Settings::HUMIDITY;
+    p -= 6000;
+  }
+  if (weather && p < 3000) return Settings::WEATHER;
   return Settings::DATE;
 }
 
@@ -157,7 +170,7 @@ void render() {
   Panel::clear();
 
   if (otaActive) {
-    Font::draw(1, 1, "OTA");
+    Font::draw(0, Font::TOP, "OTA");
     for (int x = 20; x < 20 + (int)(otaProgress * 21 / 100); ++x)
       for (int y = 3; y <= 5; ++y) Panel::setPixel(x, y);
   } else if (edit != EDIT_NONE) {

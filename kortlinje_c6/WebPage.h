@@ -22,7 +22,7 @@ button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
 <h1>KORTLINJE · ESP32-C6</h1>
 <div class="card">
  <div class="big" id="time">--:--</div>
- <div class="row"><span id="climate">溫度 -- · 濕度 --</span><span class="mute" id="net"></span></div>
+ <div class="row"><span id="climate">室內 -- · 濕度 --</span><span class="mute" id="net"></span></div>
  <div class="row"><span id="weather">室外 --</span></div>
 </div>
 <div class="card">
@@ -30,7 +30,7 @@ button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
  <div class="row"><label>亮度</label><input type="range" id="brightness" min="0" max="7"><span id="bv"></span></div>
  <div class="row"><label>頁面</label><select id="page">
   <option value="0">自動輪播</option><option value="1">時間</option><option value="2">日期</option>
-  <option value="3">星期</option><option value="4">溫度</option><option value="5">濕度</option><option value="6">跑馬燈</option></select></div>
+  <option value="3">星期</option><option value="4">室內溫度</option><option value="5">天氣</option><option value="6">濕度</option><option value="7">跑馬燈</option></select></div>
  <div class="row"><label>環境變暗時</label><select id="night">
   <option value="0">不動作</option><option value="1">調到最暗</option><option value="2">關閉顯示</option></select></div>
  <div class="row"><label>24 小時制</label><input type="checkbox" id="use24h"></div>
@@ -51,7 +51,7 @@ async function set(p){await fetch('/api/set',{method:'POST',body:new URLSearchPa
 async function load(){
  const s=await (await fetch('/api/status')).json();
  $('time').textContent=s.time;
- $('climate').textContent='溫度 '+(s.temperature==null?'--':s.temperature.toFixed(1)+' °C')+' · 濕度 '+(s.humidity<0?'--':s.humidity+' %');
+ $('climate').textContent='室內 '+(s.temperature==null?'--':s.temperature.toFixed(1)+' °C')+' · 濕度 '+(s.humidity<0?'--':s.humidity+' %');
  const c=s.weather,wx=c<0?'--':c<=1?(s.isDay?'☀️ 晴':'🌙 晴'):c==2?'⛅ 多雲':c==3?'☁️ 陰':c<50?'🌫️ 霧':c>=95?'⛈️ 雷雨':(c>=71&&c<=77)||c>=85?'❄️ 雪':'🌧️ 雨';
  $('weather').textContent='室外 '+wx+(s.outdoor==null?'':' '+s.outdoor.toFixed(1)+' °C')+(s.city?' · '+s.city:'');
  $('net').textContent=s.ip+' · RSSI '+s.rssi+(s.night?' · 夜間':'');

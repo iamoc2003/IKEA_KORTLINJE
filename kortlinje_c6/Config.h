@@ -12,6 +12,9 @@
 // 面板方向：Kortlinje 原廠方向（數字正立）= false；裝反了改成 true
 #define PANEL_FLIP  false
 
+// 字型：false = 經典 5×7（上下各留 1 列）；true = 6×9 大字（佔滿 9 列，數字更大）
+#define FONT_9X6    true
+
 // VK1640 匯流排半週期（µs）。經 74HCT245 轉成 5V 後 2µs 就很穩；
 // 若仍有殘影／亂碼，先檢查 245 供電與共地，再把這裡調到 10（ikea-clock-lab 的 3.3V 直推值）。
 #define BUS_HALF_US 2
@@ -39,7 +42,7 @@
 #define BUZZER_HZ      4096    // Kortlinje 蜂鳴器測試頻率
 #define CLIMATE_PERIOD_S 30    // U6 溫濕度讀取週期
 #define TEMP_OFFSET_C  0.0f    // 溫度校正（機殼內通常偏高）
-#define USE_WEATHER    true    // 溫度頁顯示室外天氣圖示（需要 Wi-Fi）
+#define USE_WEATHER    true    // 天氣頁：室外天氣圖示＋室外溫度（需要 Wi-Fi）
 #define WEATHER_PERIOD_MIN 15  // 天氣更新週期（分鐘）
 #define WEATHER_LAT    NAN     // 手動指定位置（例如 25.033 / 121.565）；NAN = 依公開 IP 自動定位
 #define WEATHER_LON    NAN

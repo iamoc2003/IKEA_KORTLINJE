@@ -31,6 +31,7 @@ const uint8_t GLYPHS[][5] PROGMEM = {
   {0x00,0x00,0x7F,0x00,0x00},{0x00,0x41,0x36,0x08,0x00},{0x02,0x01,0x02,0x04,0x02},{0x00,0x06,0x09,0x09,0x06},
 };
 constexpr char DEGREE = 0x7F;
+constexpr int TOP = 1;  // 字的上緣 y：7 列字型放在 9 列面板的正中間
 
 // 回傳字元欄位範圍 [first, last]；空白字元給 2 格寬
 void span(char c, uint8_t &first, uint8_t &last) {
@@ -66,5 +67,5 @@ int draw(int x, int y, const char *s) {
   return x;
 }
 
-void centered(const char *s) { draw((Panel::W - width(s)) / 2, 1, s); }
+void centered(const char *s) { draw((Panel::W - width(s)) / 2, TOP, s); }
 }  // namespace Font
