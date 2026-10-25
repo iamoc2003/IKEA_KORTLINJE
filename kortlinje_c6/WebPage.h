@@ -38,13 +38,14 @@ button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
  <div class="row"><label>整點報時</label><input type="checkbox" id="hourlyChime"></div>
 </div>
 <div class="card">
- <div class="row"><label>鬧鐘</label><input type="checkbox" id="alarmOn"><input type="time" id="alarm"></div>
+ <div class="row"><label>鬧鐘 1</label><input type="checkbox" id="alarmOn"><input type="time" id="alarm"></div>
+ <div class="row"><label>鬧鐘 2</label><input type="checkbox" id="alarm2On"><input type="time" id="alarm2"></div>
 </div>
 <div class="card">
  <div class="row"><input type="text" id="ticker" maxlength="95" placeholder="跑馬燈文字（英數）"><button id="saveTicker">儲存</button></div>
  <div class="row"><input type="text" id="message" maxlength="95" placeholder="立即顯示一則訊息"><button id="send">顯示</button></div>
 </div>
-<p class="mute">按鍵：MODE 切頁 · 亮度鍵開關顯示（長按切換夜間行為）· +/− 亮度 · SET 設定鬧鐘（長按切換 12/24h）· ALARM 開關鬧鐘</p>
+<p class="mute">按鍵：MODE 切頁 · 亮度鍵開關顯示（長按切換夜間行為）· +/− 亮度 · SET 設定鬧鐘 1/2（長按切換 12/24h）· ALARM 切換鬧鐘 關→1→2→1+2</p>
 </main><script>
 const $=id=>document.getElementById(id);let editing=0;
 async function set(p){await fetch('/api/set',{method:'POST',body:new URLSearchParams(p)});load();}
@@ -58,14 +59,14 @@ async function load(){
  if(editing)return;
  $('power').value=s.power?1:0;$('brightness').value=s.brightness;$('bv').textContent=s.brightness;
  $('page').value=s.page;$('night').value=s.nightMode;
- for(const k of ['use24h','keyClick','hourlyChime','alarmOn'])$(k).checked=s[k];
- $('alarm').value=s.alarm;if(document.activeElement!==$('ticker'))$('ticker').value=s.ticker;
+ for(const k of ['use24h','keyClick','hourlyChime','alarmOn','alarm2On'])$(k).checked=s[k];
+ $('alarm').value=s.alarm;$('alarm2').value=s.alarm2;if(document.activeElement!==$('ticker'))$('ticker').value=s.ticker;
 }
 for(const k of ['power','page','night'])$(k).onchange=e=>set({[k]:e.target.value});
 $('brightness').oninput=e=>{editing=1;$('bv').textContent=e.target.value};
 $('brightness').onchange=e=>{editing=0;set({brightness:e.target.value})};
-for(const k of ['use24h','keyClick','hourlyChime','alarmOn'])$(k).onchange=e=>set({[k]:e.target.checked?1:0});
-$('alarm').onchange=e=>set({alarm:e.target.value});
+for(const k of ['use24h','keyClick','hourlyChime','alarmOn','alarm2On'])$(k).onchange=e=>set({[k]:e.target.checked?1:0});
+for(const k of ['alarm','alarm2'])$(k).onchange=e=>set({[k]:e.target.value});
 $('saveTicker').onclick=()=>set({ticker:$('ticker').value});
 $('send').onclick=()=>{set({message:$('message').value});$('message').value='';};
 load();setInterval(load,2000);

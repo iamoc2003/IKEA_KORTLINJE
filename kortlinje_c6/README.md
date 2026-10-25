@@ -117,10 +117,10 @@ HCT 系列的輸入門檻固定在 2.0V，3.3V 輸入綽綽有餘，輸出則拉
 | 貪睡（SNOOZE） | 顯示溫濕度；鬧鐘響時貪睡 9 分鐘 | — |
 | 鈴聲（BELL） | 試聽報時聲 | 開／關按鍵聲 |
 | + / − | 亮度 0–7（按住連發） | — |
-| SET | 設定鬧鐘：+/− 調小時 → SET → 調分鐘 → SET 儲存 | 切換 12／24 小時制 |
-| ALARM | 開／關鬧鐘 | 開／關整點報時 |
+| SET | 設定鬧鐘：+/− 選 `AL 1`／`AL 2` → SET → 調小時 → SET → 調分鐘 → SET 儲存（並開啟該組） | 切換 12／24 小時制 |
+| ALARM | 切換鬧鐘：全關 → 只開 1 → 只開 2 → 兩組都開 | 開／關整點報時 |
 
-鬧鐘響的時候，按貪睡鍵會延後 9 分鐘，按其他任何鍵則關掉鬧鐘；響滿 10 分鐘也會自動停止。指示燈的對應是：ALARM1 = 鬧鐘已開啟、SNOOZE = 貪睡中、AM/PM = 12 小時制、STATUS = Wi-Fi 已連線（部分機板沒有這顆燈）。
+有兩組獨立的鬧鐘，各自有時間與開關；兩組設在同一分鐘只會響一次。鬧鐘響的時候，按貪睡鍵會延後 9 分鐘，按其他任何鍵則關掉鬧鐘；響滿 10 分鐘也會自動停止。指示燈的對應是：ALARM1／ALARM2 = 第 1／2 組鬧鐘已開啟、SNOOZE = 貪睡中、AM/PM = 12 小時制、STATUS = Wi-Fi 已連線（部分機板沒有這顆燈）。
 
 ## 室外天氣圖示
 
@@ -143,7 +143,7 @@ HCT 系列的輸入門檻固定在 2.0V，3.3V 輸入綽綽有餘，輸出則拉
 開啟 `http://kortlinje.local/`（或直接輸入 IP）即可：
 
 - `GET /api/status`：取得時間、溫濕度、室外天氣（`weather` = WMO 代碼、`isDay`、`outdoor`、`city`）、所有設定、U6 讀取成功／失敗次數（JSON）
-- `POST /api/set`：參數可用 `power`、`brightness`、`page`、`night`、`use24h`、`keyClick`、`hourlyChime`、`alarmOn`、`alarm=07:30`、`ticker`、`message`
+- `POST /api/set`：參數可用 `power`、`brightness`、`page`、`night`、`use24h`、`keyClick`、`hourlyChime`、`alarmOn`、`alarm=07:30`（第 1 組）、`alarm2On`、`alarm2=08:00`（第 2 組）、`ticker`、`message`
 
 ```bash
 curl -d "message=Hello" http://kortlinje.local/api/set

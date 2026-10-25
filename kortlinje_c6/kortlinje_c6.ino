@@ -29,7 +29,7 @@
 
 using Settings::v;
 
-enum Edit : uint8_t { EDIT_NONE, EDIT_HOUR, EDIT_MIN };
+enum Edit : uint8_t { EDIT_NONE, EDIT_WHICH, EDIT_HOUR, EDIT_MIN };
 
 WebServer server(80);
 bool netStarted = false;
@@ -42,7 +42,7 @@ uint32_t messageStart = 0, messageMs = 0;
 uint32_t brightnessOverlayUntil = 0;
 
 Edit edit = EDIT_NONE;
-uint8_t editH = 7, editM = 0;
+uint8_t editAlarm = 0, editH = 7, editM = 0;
 uint32_t editTouched = 0;
 
 bool ringing = false;
@@ -173,6 +173,8 @@ void render() {
     Font::draw(0, Font::TOP, "OTA");
     for (int x = 20; x < 20 + (int)(otaProgress * 21 / 100); ++x)
       for (int y = 3; y <= 5; ++y) Panel::setPixel(x, y);
+  } else if (edit == EDIT_WHICH) {
+    Font::centered(editAlarm == 0 ? "AL 1" : "AL 2");
   } else if (edit != EDIT_NONE) {
     char s[12];
     const bool blink = (now / 300) % 2 == 0 || now - editTouched < 400;
@@ -194,7 +196,8 @@ void render() {
   const bool pm = valid && !v.use24h && t.tm_hour >= 12;
   Panel::setSymbol(Panel::AM, valid && !v.use24h && !pm);
   Panel::setSymbol(Panel::PM, pm);
-  Panel::setSymbol(Panel::ALARM1, v.alarmOn || edit != EDIT_NONE);
+  Panel::setSymbol(Panel::ALARM1, v.alarms[0].on || (edit != EDIT_NONE && editAlarm == 0));
+  Panel::setSymbol(Panel::ALARM2, v.alarms[1].on || (edit != EDIT_NONE && editAlarm == 1));
   Panel::setSymbol(Panel::SNOOZE, snoozeUntil != 0);
   Panel::setSymbol(Panel::STATUS, WiFi.status() == WL_CONNECTED);
 
@@ -226,9 +229,11 @@ void handleAlarm() {
   tm t;
   if (!localNow(t)) return;
   const int32_t key = t.tm_yday * 1440 + t.tm_hour * 60 + t.tm_min;
-  if (!ringing && v.alarmOn && edit == EDIT_NONE && t.tm_hour == v.alarmH && t.tm_min == v.alarmM && key != firedKey) {
-    firedKey = key;
-    startRing();
+  for (const Settings::Alarm &a : v.alarms) {  // 兩組設在同一分鐘只響一次
+    if (!ringing && a.on && edit == EDIT_NONE && t.tm_hour == a.h && t.tm_min == a.m && key != firedKey) {
+      firedKey = key;
+      startRing();
+    }
   }
   if (!ringing && snoozeUntil && (int32_t)(millis() - snoozeUntil) >= 0) startRing();
   if (ringing && millis() - ringStart > 10 * 60000UL) stopRing(false);  // 響 10 分鐘自動停
@@ -239,12 +244,17 @@ void handleAlarm() {
 }
 
 // ───── 按鍵 ─────
+void showAlarm(uint8_t i) {
+  const Settings::Alarm &a = v.alarms[i];
+  char s[16]; snprintf(s, sizeof s, "AL%u %02u:%02u", i + 1, a.h, a.m);
+  showMessage(s, 1500);
+}
+
 void finishEdit(bool save) {
-  if (save) {
-    v.alarmH = editH; v.alarmM = editM; v.alarmOn = true;
+  if (save && edit != EDIT_WHICH) {  // 還在選第幾組就逾時：不存
+    v.alarms[editAlarm] = {true, editH, editM};
     Settings::save();
-    char s[16]; snprintf(s, sizeof s, "ON %02d:%02d", v.alarmH, v.alarmM);
-    showMessage(s, 1500);
+    showAlarm(editAlarm);
   }
   edit = EDIT_NONE;
 }
@@ -268,9 +278,14 @@ void onButton(Buttons::Event ev) {
   if (edit != EDIT_NONE) {
     editTouched = now;
     const int d = ev.key == PLUS ? 1 : ev.key == MINUS ? -1 : 0;
+    if (d && edit == EDIT_WHICH && ev.kind != REPEAT) editAlarm ^= 1;
     if (d && edit == EDIT_HOUR) editH = (editH + 24 + d) % 24;
     if (d && edit == EDIT_MIN) editM = (editM + 60 + d * (ev.kind == REPEAT ? 5 : 1)) % 60;
-    if (ev.key == SET) { if (edit == EDIT_HOUR) edit = EDIT_MIN; else finishEdit(true); }
+    if (ev.key == SET) {
+      if (edit == EDIT_WHICH) { edit = EDIT_HOUR; editH = v.alarms[editAlarm].h; editM = v.alarms[editAlarm].m; }
+      else if (edit == EDIT_HOUR) edit = EDIT_MIN;
+      else finishEdit(true);
+    }
     if (ev.key == ALARM) { finishEdit(false); showMessage("CANCEL", 1000); }
     return;
   }
@@ -312,7 +327,7 @@ void onButton(Buttons::Event ev) {
         Settings::save();
         showMessage(v.use24h ? "24H" : "12H", 1000);
       } else {
-        edit = EDIT_HOUR; editH = v.alarmH; editM = v.alarmM; editTouched = now;
+        edit = EDIT_WHICH; editTouched = now;
       }
       break;
     case ALARM:
@@ -321,10 +336,14 @@ void onButton(Buttons::Event ev) {
         Settings::save();
         showMessage(v.hourlyChime ? "CHIME ON" : "CHIME OFF", 1200);
       } else {
-        v.alarmOn = !v.alarmOn;
+        // 依序切換：全關 → 只開 1 → 只開 2 → 兩組都開 → 全關
+        const uint8_t next = (((v.alarms[0].on ? 1 : 0) | (v.alarms[1].on ? 2 : 0)) + 1) & 3;
+        v.alarms[0].on = next & 1;
+        v.alarms[1].on = next & 2;
         Settings::save();
-        snprintf(s, sizeof s, v.alarmOn ? "ON %02d:%02d" : "OFF", v.alarmH, v.alarmM);
-        showMessage(s, 1500);
+        if (next == 0) showMessage("OFF", 1200);
+        else if (next == 3) showMessage("AL 1+2", 1200);
+        else showAlarm(next - 1);
       }
       break;
     case SNOOZE:
@@ -373,11 +392,13 @@ void sendStatus() {
   snprintf(buf, sizeof buf,
            "{\"time\":\"%s\",\"temperature\":%s,\"humidity\":%d,\"power\":%s,\"brightness\":%u,\"page\":%u,"
            "\"nightMode\":%u,\"night\":%s,\"use24h\":%s,\"keyClick\":%s,\"hourlyChime\":%s,\"alarmOn\":%s,"
-           "\"alarm\":\"%02u:%02u\",\"ticker\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"u6ok\":%lu,\"u6fail\":%lu,"
+           "\"alarm\":\"%02u:%02u\",\"alarm2On\":%s,\"alarm2\":\"%02u:%02u\","
+           "\"ticker\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"u6ok\":%lu,\"u6fail\":%lu,"
            "\"weather\":%d,\"isDay\":%s,\"outdoor\":%s,\"city\":\"%s\",\"uptime\":%lu}",
            tbuf, temp, Climate::humidity, userPower ? "true" : "false", v.brightness, v.page, v.night,
            night ? "true" : "false", v.use24h ? "true" : "false", v.keyClick ? "true" : "false",
-           v.hourlyChime ? "true" : "false", v.alarmOn ? "true" : "false", v.alarmH, v.alarmM, ticker.c_str(),
+           v.hourlyChime ? "true" : "false", v.alarms[0].on ? "true" : "false", v.alarms[0].h, v.alarms[0].m,
+           v.alarms[1].on ? "true" : "false", v.alarms[1].h, v.alarms[1].m, ticker.c_str(),
            WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long)Climate::okCount,
            (unsigned long)Climate::failCount, Weather::valid() ? (int)Weather::code : -1,
            Weather::isDay ? "true" : "false", outdoor, Weather::city, millis() / 1000UL);
@@ -394,11 +415,16 @@ void handleSet() {
   if (has("use24h")) v.use24h = num("use24h") != 0;
   if (has("keyClick")) v.keyClick = num("keyClick") != 0;
   if (has("hourlyChime")) v.hourlyChime = num("hourlyChime") != 0;
-  if (has("alarmOn")) v.alarmOn = num("alarmOn") != 0;
-  if (has("alarm")) {
-    const String a = server.arg("alarm");
-    const int c = a.indexOf(':');
-    if (c > 0) { v.alarmH = constrain(a.substring(0, c).toInt(), 0, 23); v.alarmM = constrain(a.substring(c + 1).toInt(), 0, 59); }
+  // 第 1 組：alarmOn / alarm；第 2 組：alarm2On / alarm2
+  for (uint8_t i = 0; i < Settings::ALARMS; ++i) {
+    Settings::Alarm &al = v.alarms[i];
+    const String on = i ? "alarm2On" : "alarmOn", at = i ? "alarm2" : "alarm";
+    if (has(on.c_str())) al.on = num(on.c_str()) != 0;
+    if (has(at.c_str())) {
+      const String a = server.arg(at);
+      const int c = a.indexOf(':');
+      if (c > 0) { al.h = constrain(a.substring(0, c).toInt(), 0, 23); al.m = constrain(a.substring(c + 1).toInt(), 0, 59); }
+    }
   }
   if (has("ticker")) strlcpy(v.ticker, server.arg("ticker").c_str(), sizeof v.ticker);
   if (has("message")) showMessage(server.arg("message").c_str(), 3000);
