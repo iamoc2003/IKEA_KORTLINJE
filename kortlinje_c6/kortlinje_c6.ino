@@ -22,6 +22,7 @@
 #endif
 #include "Climate.h"
 #include "Weather.h"
+#include "Lunar.h"
 #include "Dance.h"
 #include "Scene.h"
 #include "Buttons.h"
@@ -95,13 +96,6 @@ void drawScrolling(const char *s, uint32_t elapsed) {
   Font::draw(1 - offset, Font::TOP, s);
 }
 
-void drawTicker() {
-  const int w = Font::width(v.ticker);
-  if (w <= Panel::W) { Font::centered(v.ticker); return; }
-  const int span = w + Panel::W;
-  Font::draw(Panel::W - (int)((millis() / 40) % span), Font::TOP, v.ticker);
-}
-
 void drawPage(uint8_t page, const tm &t, bool valid) {
   char s[24];
   switch (page) {
@@ -115,6 +109,12 @@ void drawPage(uint8_t page, const tm &t, bool valid) {
       snprintf(s, sizeof s, "%02d/%02d", t.tm_mon + 1, t.tm_mday);
       Font::centered(s);
       break;
+    case Settings::LUNAR: {
+      Lunar::Date ld;
+      if (valid && Lunar::fromSolar(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, ld)) Lunar::draw(ld);
+      else Font::centered("--/--");
+      break;
+    }
     case Settings::WEEKDAY: {
       static const char *D[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
       if (!valid) { Font::centered("---"); break; }
@@ -143,16 +143,13 @@ void drawPage(uint8_t page, const tm &t, bool valid) {
       if (Climate::humidity < 0) Font::centered("--%RH");
       else { snprintf(s, sizeof s, "%d%%RH", Climate::humidity); Font::centered(s); }
       break;
-    case Settings::TICKER:
-      drawTicker();
-      break;
   }
 }
 
 uint8_t autoPage() {
-  // 時間 15 秒 → 室內溫度 3 秒 → 濕度 3 秒 → 天氣 3 秒 → 日期 3 秒（沒有資料的頁面跳過）
+  // 時間 15 秒 → 室內溫度 3 秒 → 濕度 3 秒 → 天氣 3 秒 → 日期 3 秒 → 農曆 3 秒（沒有資料的頁面跳過）
   const bool climate = !isnan(Climate::temperature), weather = Weather::valid();
-  const uint32_t cycle = 18000 + (climate ? 6000 : 0) + (weather ? 3000 : 0);
+  const uint32_t cycle = 21000 + (climate ? 6000 : 0) + (weather ? 3000 : 0);
   uint32_t p = millis() % cycle;
   if (p < 15000) return Settings::CLOCK;
   p -= 15000;
@@ -161,8 +158,11 @@ uint8_t autoPage() {
     if (p < 6000) return Settings::HUMIDITY;
     p -= 6000;
   }
-  if (weather && p < 3000) return Settings::WEATHER;
-  return Settings::DATE;
+  if (weather) {
+    if (p < 3000) return Settings::WEATHER;
+    p -= 3000;
+  }
+  return p < 3000 ? Settings::DATE : Settings::LUNAR;
 }
 
 void render() {
@@ -407,24 +407,24 @@ void sendStatus() {
   const bool valid = localNow(t);
   char tbuf[24] = "--:--:--";
   if (valid) strftime(tbuf, sizeof tbuf, "%Y-%m-%d %H:%M:%S", &t);
-  String ticker = v.ticker;
-  ticker.replace("\\", "\\\\");
-  ticker.replace("\"", "\\\"");
   char temp[12] = "null", outdoor[12] = "null";
   if (!isnan(Climate::temperature)) snprintf(temp, sizeof temp, "%.1f", Climate::temperature);
   if (Weather::valid() && !isnan(Weather::outdoor)) snprintf(outdoor, sizeof outdoor, "%.1f", Weather::outdoor);
-  char buf[800];
+  String lunar;
+  Lunar::Date ld;
+  if (valid && Lunar::fromSolar(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, ld)) lunar = Lunar::text(ld);
+  char buf[896];
   snprintf(buf, sizeof buf,
-           "{\"time\":\"%s\",\"temperature\":%s,\"humidity\":%d,\"power\":%s,\"brightness\":%u,\"page\":%u,"
+           "{\"time\":\"%s\",\"lunar\":\"%s\",\"temperature\":%s,\"humidity\":%d,\"power\":%s,\"brightness\":%u,\"page\":%u,"
            "\"nightMode\":%u,\"night\":%s,\"use24h\":%s,\"keyClick\":%s,\"hourlyChime\":%s,\"hourlyScene\":%s,"
            "\"alarmOn\":%s,"
            "\"alarm\":\"%02u:%02u\",\"alarm2On\":%s,\"alarm2\":\"%02u:%02u\","
-           "\"ticker\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"u6ok\":%lu,\"u6fail\":%lu,"
+           "\"ip\":\"%s\",\"rssi\":%d,\"u6ok\":%lu,\"u6fail\":%lu,"
            "\"weather\":%d,\"isDay\":%s,\"outdoor\":%s,\"city\":\"%s\",\"volume\":%u,\"uptime\":%lu}",
-           tbuf, temp, Climate::humidity, userPower ? "true" : "false", v.brightness, v.page, v.night,
+           tbuf, lunar.c_str(), temp, Climate::humidity, userPower ? "true" : "false", v.brightness, v.page, v.night,
            night ? "true" : "false", v.use24h ? "true" : "false", v.keyClick ? "true" : "false",
            v.hourlyChime ? "true" : "false", v.hourlyScene ? "true" : "false", v.alarms[0].on ? "true" : "false", v.alarms[0].h, v.alarms[0].m,
-           v.alarms[1].on ? "true" : "false", v.alarms[1].h, v.alarms[1].m, ticker.c_str(),
+           v.alarms[1].on ? "true" : "false", v.alarms[1].h, v.alarms[1].m,
            WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long)Climate::okCount,
            (unsigned long)Climate::failCount, Weather::valid() ? (int)Weather::code : -1,
            Weather::isDay ? "true" : "false", outdoor, Weather::city, v.volume, millis() / 1000UL);
@@ -458,7 +458,6 @@ void handleSet() {
       if (c > 0) { al.h = constrain(a.substring(0, c).toInt(), 0, 23); al.m = constrain(a.substring(c + 1).toInt(), 0, 59); }
     }
   }
-  if (has("ticker")) strlcpy(v.ticker, server.arg("ticker").c_str(), sizeof v.ticker);
   if (has("message")) showMessage(server.arg("message").c_str(), 3000);
   if (has("scene")) playScene(constrain(num("scene"), 0, 23));  // 預覽某個整點的動畫
   Settings::save();

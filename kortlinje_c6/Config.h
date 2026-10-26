@@ -1,7 +1,7 @@
 #pragma once
 // ═════════════ 使用者設定 ═════════════
 // Wi-Fi 帳密放在 Secrets.h（第一次使用請把 Secrets.example.h 複製成 Secrets.h）。
-// 其他設定（亮度、鬧鐘、跑馬燈文字…）可以在網頁或按鍵上調整，會存在 NVS。
+// 其他設定（亮度、鬧鐘、顯示頁面…）可以在網頁或按鍵上調整，會存在 NVS。
 #include "Secrets.h"
 
 #define HOSTNAME    "kortlinje"             // 網頁：http://kortlinje.local

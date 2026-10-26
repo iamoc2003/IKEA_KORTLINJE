@@ -112,7 +112,7 @@ HCT 系列的輸入門檻固定在 2.0V，3.3V 輸入綽綽有餘，輸出則拉
 
 | 按鍵 | 短按 | 長按 2 秒 |
 |---|---|---|
-| MODE（CYCLE） | 切換頁面：自動／時間／日期／星期／室內溫度／天氣／濕度／跑馬燈 | 顯示 IP |
+| MODE（CYCLE） | 切換頁面：自動／時間／日期／星期／室內溫度／天氣／濕度／農曆 | 顯示 IP |
 | 亮度（BRIGHTNESS） | 開／關顯示 | 切換夜間行為：不動作 → 調到最暗 → 關閉 |
 | 貪睡（SNOOZE） | 顯示溫濕度；鬧鐘響時貪睡 9 分鐘 | 開／關整點動畫 |
 | 鈴聲（BELL） | 試聽報時聲＋這個小時的整點動畫 | 開／關按鍵聲 |
@@ -121,6 +121,14 @@ HCT 系列的輸入門檻固定在 2.0V，3.3V 輸入綽綽有餘，輸出則拉
 | ALARM | 切換鬧鐘：全關 → 只開 1 → 只開 2 → 兩組都開 | 開／關整點報時聲 |
 
 有兩組獨立的鬧鐘，各自有時間與開關；兩組設在同一分鐘只會響一次。鬧鐘響的時候，按貪睡鍵會延後 9 分鐘，按其他任何鍵則關掉鬧鐘；響滿 10 分鐘也會自動停止。指示燈的對應是：ALARM1／ALARM2 = 第 1／2 組鬧鐘已開啟、SNOOZE = 貪睡中、AM/PM = 12 小時制、STATUS = Wi-Fi 已連線（部分機板沒有這顆燈）。
+
+## 農曆
+
+農曆頁（LUNAR）用 7×9 點陣中文字顯示今天的農曆月日，例如 `九月十七`、`正月初一`、`閏六月初八`。月份用「正月、二月……十一月、十二月」，日期用「初一……初十、十一……十九、二十、廿一……廿九、三十」。超過 42 欄的（像 `閏十一月初五` 6 個字）會捲動。
+
+- 自動輪播在日期之後顯示 3 秒；網頁上方時間下面也會顯示農曆，`/api/status` 多了 `lunar` 欄位。
+- 換算資料表涵蓋 2000–2100 年，由 .NET `ChineseLunisolarCalendar` 產生，並逐日比對過這 101 年的每一天（36,855 天）都一致。
+- 字形在 `Lunar.h`，`#` = 亮，可以直接修改。
 
 ## 整點動畫
 
@@ -173,8 +181,8 @@ HCT 系列的輸入門檻固定在 2.0V，3.3V 輸入綽綽有餘，輸出則拉
 
 開啟 `http://kortlinje.local/`（或直接輸入 IP）即可：
 
-- `GET /api/status`：取得時間、溫濕度、室外天氣（`weather` = WMO 代碼、`isDay`、`outdoor`、`city`）、所有設定、U6 讀取成功／失敗次數（JSON）
-- `POST /api/set`：參數可用 `power`、`brightness`、`page`、`night`、`use24h`、`keyClick`、`volume`（蜂鳴器音量 0–10，0 = 靜音）、`hourlyChime`（整點報時聲）、`hourlyScene`（整點動畫）、`alarmOn`、`alarm=07:30`（第 1 組）、`alarm2On`、`alarm2=08:00`（第 2 組）、`ticker`、`message`、`scene`（0–23，預覽該小時的整點動畫）
+- `GET /api/status`：取得時間、農曆（`lunar`）、溫濕度、室外天氣（`weather` = WMO 代碼、`isDay`、`outdoor`、`city`）、所有設定、U6 讀取成功／失敗次數（JSON）
+- `POST /api/set`：參數可用 `power`、`brightness`、`page`、`night`、`use24h`、`keyClick`、`volume`（蜂鳴器音量 0–10，0 = 靜音）、`hourlyChime`（整點報時聲）、`hourlyScene`（整點動畫）、`alarmOn`、`alarm=07:30`（第 1 組）、`alarm2On`、`alarm2=08:00`（第 2 組）、`message`（在畫面上顯示一則訊息，太長會捲動）、`scene`（0–23，預覽該小時的整點動畫）
 
 ```bash
 curl -d "message=Hello" http://kortlinje.local/api/set
@@ -193,6 +201,7 @@ curl -d "message=Hello" http://kortlinje.local/api/set
 | `Dance.h` | 線條小人跳舞動畫（開機、20–21 點） |
 | `Scene.h` | 整點動畫（依時段播放不同場景） |
 | `Weather.h` | IP 定位＋Open-Meteo 室外天氣、9×9 天氣圖示 |
+| `Lunar.h` | 國曆轉農曆（2000–2100）、7×9 中文點陣字 |
 | `Buttons.h` | 兩組梯形按鍵（比例判斷、去彈跳、長按、連發） |
 | `Buzzer.h` | 非阻塞蜂鳴器節奏 |
 | `Settings.h` | NVS 設定 |

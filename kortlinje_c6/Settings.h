@@ -3,9 +3,10 @@
 #include <Preferences.h>
 
 namespace Settings {
-enum Page : uint8_t { AUTO, CLOCK, DATE, WEEKDAY, TEMPERATURE, WEATHER, HUMIDITY, TICKER, PAGE_COUNT };
+// 新頁面加在最後，已存的頁面編號才不會跑掉
+enum Page : uint8_t { AUTO, CLOCK, DATE, WEEKDAY, TEMPERATURE, WEATHER, HUMIDITY, LUNAR, PAGE_COUNT };
 enum Night : uint8_t { NIGHT_NONE, NIGHT_DIM, NIGHT_OFF };
-const char *PAGE_NAMES[] = {"AUTO", "CLOCK", "DATE", "DAY", "INDOOR", "WEATHER", "HUMI", "TEXT"};
+const char *PAGE_NAMES[] = {"AUTO", "CLOCK", "DATE", "DAY", "INDOOR", "WEATHER", "HUMI", "LUNAR"};
 
 constexpr uint8_t ALARMS = 2;
 struct Alarm {
@@ -21,7 +22,7 @@ struct Values {
   bool keyClick = true;
   bool hourlyChime = false;
   Alarm alarms[ALARMS] = {{false, 7, 0}, {false, 8, 0}};
-  char ticker[96] = "Hej KORTLINJE";
+  char ticker[96] = "";  // 跑馬燈頁已移除，不再使用；保留這個欄位，後面欄位的存檔位置才不會跑掉
   // 新欄位一律加在最後：讀到較短的舊存檔時，後面的欄位保留預設值
   uint8_t volume = 10;  // 蜂鳴器音量 0–10
   bool hourlyScene = true;  // 整點動畫（與整點報時聲各自獨立）
@@ -52,11 +53,9 @@ void begin() {
     v.brightness = o.brightness; v.page = o.page; v.night = o.night;
     v.use24h = o.use24h; v.keyClick = o.keyClick; v.hourlyChime = o.hourlyChime;
     v.alarms[0] = {o.alarmOn, o.alarmH, o.alarmM};
-    memcpy(v.ticker, o.ticker, sizeof v.ticker);
     save();
     prefs.remove("v1");
   }
-  v.ticker[sizeof(v.ticker) - 1] = 0;
   if (v.brightness > 7) v.brightness = 4;
   if (v.page >= PAGE_COUNT) v.page = AUTO;
   if (v.volume > 10) v.volume = 10;
