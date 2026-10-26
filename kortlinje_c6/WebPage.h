@@ -36,7 +36,8 @@ button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
  <div class="row"><label>24 小時制</label><input type="checkbox" id="use24h"></div>
  <div class="row"><label>音量</label><input type="range" id="volume" min="0" max="10"><span id="vv"></span></div>
  <div class="row"><label>按鍵聲</label><input type="checkbox" id="keyClick"></div>
- <div class="row"><label>整點報時</label><input type="checkbox" id="hourlyChime"></div>
+ <div class="row"><label>整點報時聲</label><input type="checkbox" id="hourlyChime"></div>
+ <div class="row"><label>整點動畫</label><input type="checkbox" id="hourlyScene"></div>
  <div class="row"><label>預覽整點動畫</label><select id="sceneHour"></select><button id="playScene">播放</button></div>
 </div>
 <div class="card">
@@ -47,7 +48,7 @@ button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
  <div class="row"><input type="text" id="ticker" maxlength="95" placeholder="跑馬燈文字（英數）"><button id="saveTicker">儲存</button></div>
  <div class="row"><input type="text" id="message" maxlength="95" placeholder="立即顯示一則訊息"><button id="send">顯示</button></div>
 </div>
-<p class="mute">按鍵：MODE 切頁 · 亮度鍵開關顯示（長按切換夜間行為）· +/− 亮度 · SET 設定鬧鐘 1/2（長按切換 12/24h）· ALARM 切換鬧鐘 關→1→2→1+2</p>
+<p class="mute">按鍵：MODE 切頁 · 亮度鍵開關顯示（長按切換夜間行為）· +/− 亮度 · SET 設定鬧鐘 1/2（長按切換 12/24h）· ALARM 切換鬧鐘 關→1→2→1+2（長按開關整點報時聲）· 貪睡鍵長按開關整點動畫</p>
 </main><script>
 const $=id=>document.getElementById(id);let editing=0;
 async function set(p){await fetch('/api/set',{method:'POST',body:new URLSearchParams(p)});load();}
@@ -62,7 +63,7 @@ async function load(){
  $('power').value=s.power?1:0;$('brightness').value=s.brightness;$('bv').textContent=s.brightness;
  $('volume').value=s.volume;$('vv').textContent=s.volume;
  $('page').value=s.page;$('night').value=s.nightMode;
- for(const k of ['use24h','keyClick','hourlyChime','alarmOn','alarm2On'])$(k).checked=s[k];
+ for(const k of ['use24h','keyClick','hourlyChime','hourlyScene','alarmOn','alarm2On'])$(k).checked=s[k];
  $('alarm').value=s.alarm;$('alarm2').value=s.alarm2;if(document.activeElement!==$('ticker'))$('ticker').value=s.ticker;
 }
 for(const k of ['power','page','night'])$(k).onchange=e=>set({[k]:e.target.value});
@@ -70,7 +71,7 @@ $('brightness').oninput=e=>{editing=1;$('bv').textContent=e.target.value};
 $('brightness').onchange=e=>{editing=0;set({brightness:e.target.value})};
 $('volume').oninput=e=>{editing=1;$('vv').textContent=e.target.value};
 $('volume').onchange=e=>{editing=0;set({volume:e.target.value})};
-for(const k of ['use24h','keyClick','hourlyChime','alarmOn','alarm2On'])$(k).onchange=e=>set({[k]:e.target.checked?1:0});
+for(const k of ['use24h','keyClick','hourlyChime','hourlyScene','alarmOn','alarm2On'])$(k).onchange=e=>set({[k]:e.target.checked?1:0});
 for(const k of ['alarm','alarm2'])$(k).onchange=e=>set({[k]:e.target.value});
 $('saveTicker').onclick=()=>set({ticker:$('ticker').value});
 $('send').onclick=()=>{set({message:$('message').value});$('message').value='';};

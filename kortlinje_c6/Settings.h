@@ -24,6 +24,7 @@ struct Values {
   char ticker[96] = "Hej KORTLINJE";
   // 新欄位一律加在最後：讀到較短的舊存檔時，後面的欄位保留預設值
   uint8_t volume = 10;  // 蜂鳴器音量 0–10
+  bool hourlyScene = true;  // 整點動畫（與整點報時聲各自獨立）
 };
 
 // 舊版（只有一組鬧鐘）的存檔格式，讀到時轉成第 1 組鬧鐘

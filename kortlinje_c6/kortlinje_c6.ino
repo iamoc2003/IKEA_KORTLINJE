@@ -217,7 +217,6 @@ void render() {
 
 // 整點動畫，播完接著顯示整點時間（訊息在動畫期間被蓋住，動畫結束才露出來）
 void playScene(int hour) {
-  if (!HOURLY_SCENE) return;
   Scene::start(hour);
   char s[12];
   formatTime(s, sizeof s, hour, 0, true);
@@ -250,10 +249,11 @@ void handleAlarm() {
   }
   if (!ringing && snoozeUntil && (int32_t)(millis() - snoozeUntil) >= 0) startRing();
   if (ringing && millis() - ringStart > 10 * 60000UL) stopRing(false);  // 響 10 分鐘自動停
-  if (v.hourlyChime && !ringing && !night && t.tm_min == 0 && t.tm_sec < 2 && key != chimedKey) {
+  // 整點：報時聲與動畫各自有開關
+  if ((v.hourlyChime || v.hourlyScene) && !ringing && !night && t.tm_min == 0 && t.tm_sec < 2 && key != chimedKey) {
     chimedKey = key;
-    Buzzer::play(Buzzer::CHIME);
-    playScene(t.tm_hour);
+    if (v.hourlyChime) Buzzer::play(Buzzer::CHIME);
+    if (v.hourlyScene) playScene(t.tm_hour);
   }
 }
 
@@ -366,7 +366,11 @@ void onButton(Buttons::Event ev) {
       }
       break;
     case SNOOZE:
-      if (isnan(Climate::temperature)) showMessage("NO SENSOR", 1200);
+      if (ev.kind == LONG) {
+        v.hourlyScene = !v.hourlyScene;
+        Settings::save();
+        showMessage(v.hourlyScene ? "ANIM ON" : "ANIM OFF", 1200);
+      } else if (isnan(Climate::temperature)) showMessage("NO SENSOR", 1200);
       else {
         snprintf(s, sizeof s, "%.1f%cC %d%%", Climate::temperature, Font::DEGREE, Climate::humidity);
         showMessage(s, 1500);
@@ -412,13 +416,14 @@ void sendStatus() {
   char buf[800];
   snprintf(buf, sizeof buf,
            "{\"time\":\"%s\",\"temperature\":%s,\"humidity\":%d,\"power\":%s,\"brightness\":%u,\"page\":%u,"
-           "\"nightMode\":%u,\"night\":%s,\"use24h\":%s,\"keyClick\":%s,\"hourlyChime\":%s,\"alarmOn\":%s,"
+           "\"nightMode\":%u,\"night\":%s,\"use24h\":%s,\"keyClick\":%s,\"hourlyChime\":%s,\"hourlyScene\":%s,"
+           "\"alarmOn\":%s,"
            "\"alarm\":\"%02u:%02u\",\"alarm2On\":%s,\"alarm2\":\"%02u:%02u\","
            "\"ticker\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"u6ok\":%lu,\"u6fail\":%lu,"
            "\"weather\":%d,\"isDay\":%s,\"outdoor\":%s,\"city\":\"%s\",\"volume\":%u,\"uptime\":%lu}",
            tbuf, temp, Climate::humidity, userPower ? "true" : "false", v.brightness, v.page, v.night,
            night ? "true" : "false", v.use24h ? "true" : "false", v.keyClick ? "true" : "false",
-           v.hourlyChime ? "true" : "false", v.alarms[0].on ? "true" : "false", v.alarms[0].h, v.alarms[0].m,
+           v.hourlyChime ? "true" : "false", v.hourlyScene ? "true" : "false", v.alarms[0].on ? "true" : "false", v.alarms[0].h, v.alarms[0].m,
            v.alarms[1].on ? "true" : "false", v.alarms[1].h, v.alarms[1].m, ticker.c_str(),
            WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long)Climate::okCount,
            (unsigned long)Climate::failCount, Weather::valid() ? (int)Weather::code : -1,
@@ -441,6 +446,7 @@ void handleSet() {
     if (!ringing) Buzzer::play(Buzzer::CHIME);  // 試聽
   }
   if (has("hourlyChime")) v.hourlyChime = num("hourlyChime") != 0;
+  if (has("hourlyScene")) v.hourlyScene = num("hourlyScene") != 0;
   // 第 1 組：alarmOn / alarm；第 2 組：alarm2On / alarm2
   for (uint8_t i = 0; i < Settings::ALARMS; ++i) {
     Settings::Alarm &al = v.alarms[i];
