@@ -1,5 +1,7 @@
 # KORTLINJE × XIAO ESP32-C6 × SN74HCT245
 
+**繁體中文** | [English](README.en.md)
+
 把 IKEA KORTLINJE 鬧鐘的主控換成 XIAO ESP32-C6，由 SN74HCT245 負責把 3.3V 訊號轉成 5V。這份方案整合了兩個專案：
 
 | 來源 | 採用的部分 |
