@@ -4,14 +4,24 @@
 
 namespace Settings {
 // 新頁面加在最後，已存的頁面編號才不會跑掉
-enum Page : uint8_t { AUTO, CLOCK, DATE, WEEKDAY, TEMPERATURE, WEATHER, HUMIDITY, LUNAR, PAGE_COUNT };
+enum Page : uint8_t { AUTO, CLOCK, DATE, WEEKDAY, TEMPERATURE, WEATHER, HUMIDITY, LUNAR, TEXT, ANNIV, PAGE_COUNT };
 enum Night : uint8_t { NIGHT_NONE, NIGHT_DIM, NIGHT_OFF };
-const char *PAGE_NAMES[] = {"AUTO", "CLOCK", "DATE", "DAY", "INDOOR", "WEATHER", "HUMI", "LUNAR"};
+const char *PAGE_NAMES[] = {"AUTO", "CLOCK", "DATE", "DAY", "INDOOR", "WEATHER", "HUMI", "LUNAR", "TEXT", "ANNIV"};
 
 constexpr uint8_t ALARMS = 2;
 struct Alarm {
   bool on;
   uint8_t h, m;
+};
+
+// 紀念日：month = 0 表示空位；lunar = 用農曆月日；year > 0 時顯示「第 N 週年」（只對國曆有效）
+constexpr uint8_t ANNIVS = 8;
+struct Anniv {
+  uint8_t month, day;
+  uint8_t lunar;
+  uint8_t reserved;
+  uint16_t year;
+  char name[32];
 };
 
 struct Values {
@@ -26,6 +36,9 @@ struct Values {
   // 新欄位一律加在最後：讀到較短的舊存檔時，後面的欄位保留預設值
   uint8_t volume = 10;  // 蜂鳴器音量 0–10
   bool hourlyScene = true;  // 整點動畫（與整點報時聲各自獨立）
+  char text[192] = "";      // 自訂文字頁（UTF-8，可含中文，約 60 個中文字）
+  Anniv annivs[ANNIVS] = {};
+  uint8_t annivDays = 3;    // 紀念日前幾天開始提醒（0 = 只有當天）
 };
 
 // 舊版（只有一組鬧鐘）的存檔格式，讀到時轉成第 1 組鬧鐘
@@ -59,6 +72,12 @@ void begin() {
   if (v.brightness > 7) v.brightness = 4;
   if (v.page >= PAGE_COUNT) v.page = AUTO;
   if (v.volume > 10) v.volume = 10;
+  v.text[sizeof v.text - 1] = 0;
+  if (v.annivDays > 30) v.annivDays = 3;
+  for (Anniv &a : v.annivs) {
+    a.name[sizeof a.name - 1] = 0;
+    if (a.month < 1 || a.month > 12 || a.day < 1 || a.day > 31) a.month = 0;
+  }
   for (Alarm &a : v.alarms) { a.h %= 24; a.m %= 60; }
 }
 }  // namespace Settings

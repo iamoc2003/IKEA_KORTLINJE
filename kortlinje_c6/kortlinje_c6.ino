@@ -11,9 +11,11 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
-#include <ArduinoOTA.h>
-#include <time.h>
 #include "Config.h"
+#if ENABLE_OTA
+#include <ArduinoOTA.h>
+#endif
+#include <time.h>
 #include "Panel.h"
 #if FONT_9X6
 #include "Font9x6.h"
@@ -23,6 +25,8 @@
 #include "Climate.h"
 #include "Weather.h"
 #include "Lunar.h"
+#include "Text.h"
+#include "Anniversary.h"
 #include "Dance.h"
 #include "Scene.h"
 #include "Buttons.h"
@@ -40,7 +44,7 @@ bool userPower = true;
 bool night = false;
 uint32_t lastLightMs = 0, lastCdsMs = 0, wakeUntil = 0;
 
-char message[128] = "";
+char message[192] = "";
 uint32_t messageStart = 0, messageMs = 0;
 uint32_t brightnessOverlayUntil = 0;
 
@@ -65,7 +69,8 @@ bool localNow(tm &t) {
 
 void showMessage(const char *s, uint32_t ms) {
   strlcpy(message, s, sizeof message);
-  const int w = Font::width(message);
+  Text::clip(message, sizeof message);
+  const int w = Text::width(message);
   messageStart = millis();
   messageMs = ms + (w > Panel::W ? (w - Panel::W + 2) * 40 + 600 : 0);
 }
@@ -89,11 +94,11 @@ void drawBrightnessBar() {
 }
 
 void drawScrolling(const char *s, uint32_t elapsed) {
-  const int w = Font::width(s);
-  if (w <= Panel::W) { Font::centered(s); return; }
+  const int w = Text::width(s);
+  if (w <= Panel::W) { Text::centered(s); return; }
   int offset = elapsed < 600 ? 0 : (elapsed - 600) / 40;
   if (offset > w - Panel::W + 2) offset = w - Panel::W + 2;
-  Font::draw(1 - offset, Font::TOP, s);
+  Text::draw(1 - offset, Font::TOP, s);
 }
 
 void drawPage(uint8_t page, const tm &t, bool valid) {
@@ -115,6 +120,14 @@ void drawPage(uint8_t page, const tm &t, bool valid) {
       else Font::centered("--/--");
       break;
     }
+    case Settings::TEXT:
+      if (!v.text[0]) Font::centered("TEXT --");
+      else Text::scrollLoop(v.text);
+      break;
+    case Settings::ANNIV:
+      if (!Anniv::text[0]) Font::centered("ANNIV --");
+      else Text::scrollLoop(Anniv::text);
+      break;
     case Settings::WEEKDAY: {
       static const char *D[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
       if (!valid) { Font::centered("---"); break; }
@@ -147,9 +160,11 @@ void drawPage(uint8_t page, const tm &t, bool valid) {
 }
 
 uint8_t autoPage() {
-  // 時間 15 秒 → 室內溫度 3 秒 → 濕度 3 秒 → 天氣 3 秒 → 日期 3 秒 → 農曆 3 秒（沒有資料的頁面跳過）
+  // 時間 15 秒 → 室內溫度 3 秒 → 濕度 3 秒 → 天氣 3 秒 → 日期 3 秒 → 農曆 3 秒 → 自訂文字 → 紀念日（沒有資料的頁面跳過）
   const bool climate = !isnan(Climate::temperature), weather = Weather::valid();
-  const uint32_t cycle = 21000 + (climate ? 6000 : 0) + (weather ? 3000 : 0);
+  const uint32_t textMs = v.text[0] ? Text::pageMs(v.text) : 0;  // 自訂文字：捲完一圈才換頁
+  const uint32_t annivMs = Anniv::text[0] ? Text::pageMs(Anniv::text, 4000) : 0;
+  const uint32_t cycle = 21000 + (climate ? 6000 : 0) + (weather ? 3000 : 0) + textMs + annivMs;
   uint32_t p = millis() % cycle;
   if (p < 15000) return Settings::CLOCK;
   p -= 15000;
@@ -162,13 +177,18 @@ uint8_t autoPage() {
     if (p < 3000) return Settings::WEATHER;
     p -= 3000;
   }
-  return p < 3000 ? Settings::DATE : Settings::LUNAR;
+  if (p < 3000) return Settings::DATE;
+  p -= 3000;
+  if (p < 3000) return Settings::LUNAR;
+  p -= 3000;
+  return p < textMs ? Settings::TEXT : Settings::ANNIV;
 }
 
 void render() {
   tm t;
   const bool valid = localNow(t);
   const uint32_t now = millis();
+  Anniv::refresh(t, valid);
   Panel::clear();
 
   if (otaActive) {
@@ -255,6 +275,18 @@ void handleAlarm() {
     if (v.hourlyChime) Buzzer::play(Buzzer::CHIME);
     if (v.hourlyScene) playScene(t.tm_hour);
   }
+}
+
+// 紀念日當天到提醒時間：響一聲，並在面板上顯示一次（每天一次）
+void handleAnniv() {
+  static int32_t notifiedKey = -1;
+  tm t;
+  if (!localNow(t) || !Anniv::today[0] || t.tm_hour != ANNIV_NOTIFY_HOUR) return;
+  const int32_t key = t.tm_year * 400 + t.tm_yday;
+  if (key == notifiedKey || ringing || edit != EDIT_NONE) return;
+  notifiedKey = key;
+  if (!night) Buzzer::play(Buzzer::CHIME);
+  showMessage(Anniv::today, 2500);
 }
 
 // ───── 按鍵 ─────
@@ -402,6 +434,14 @@ void handleLight() {
 }
 
 // ───── 網路 ─────
+// 附加一段 JSON 字串內容（跳脫引號與反斜線，略過控制字元）
+void jsonEscape(String &out, const char *s) {
+  for (; *s; ++s) {
+    if (*s == '"' || *s == '\\') out += '\\';
+    if ((uint8_t)*s >= 0x20) out += *s;
+  }
+}
+
 void sendStatus() {
   tm t;
   const bool valid = localNow(t);
@@ -428,7 +468,64 @@ void sendStatus() {
            WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long)Climate::okCount,
            (unsigned long)Climate::failCount, Weather::valid() ? (int)Weather::code : -1,
            Weather::isDay ? "true" : "false", outdoor, Weather::city, v.volume, millis() / 1000UL);
-  server.send(200, "application/json", buf);
+  // 自訂文字可能含引號、反斜線，要跳脫後附在 JSON 最後
+  String json(buf);
+  json.remove(json.length() - 1);
+  json += ",\"text\":\"";
+  jsonEscape(json, v.text);
+  json += "\"}";
+  server.send(200, "application/json", json);
+}
+
+void sendAnniv() {
+  String json = "{\"days\":" + String(v.annivDays) + ",\"items\":[";
+  bool first = true;
+  for (uint8_t i = 0; i < Settings::ANNIVS; ++i) {
+    const Settings::Anniv &a = v.annivs[i];
+    if (!a.month) continue;
+    if (!first) json += ',';
+    first = false;
+    json += "{\"i\":" + String(i) + ",\"m\":" + a.month + ",\"d\":" + a.day + ",\"y\":" + a.year +
+            ",\"lunar\":" + (a.lunar ? "true" : "false") + ",\"name\":\"";
+    jsonEscape(json, a.name);
+    json += "\"}";
+  }
+  json += "]}";
+  server.send(200, "application/json", json);
+}
+
+// 新增／修改／刪除紀念日。del=i 刪除；m、d、name 必填，i 省略時放進第一個空位
+void handleAnnivSet() {
+  auto has = [](const char *k) { return server.hasArg(k); };
+  auto num = [](const char *k) { return (int)server.arg(k).toInt(); };
+  if (has("days")) v.annivDays = constrain(num("days"), 0, 30);
+  if (has("del")) {
+    const int i = num("del");
+    if (i >= 0 && i < Settings::ANNIVS) v.annivs[i] = {};
+  }
+  if (has("m") && has("d")) {
+    int i = has("i") ? num("i") : -1;
+    if (i < 0 || i >= Settings::ANNIVS) {
+      i = -1;
+      for (uint8_t j = 0; j < Settings::ANNIVS; ++j) if (!v.annivs[j].month) { i = j; break; }
+    }
+    const bool lunar = has("lunar") && num("lunar") != 0;
+    const int m = num("m"), d = num("d");
+    if (i < 0) { server.send(409, "application/json", "{\"error\":\"full\"}"); return; }
+    if (m < 1 || m > 12 || d < 1 || d > (lunar ? 30 : 31) || server.arg("name").length() == 0) {
+      server.send(400, "application/json", "{\"error\":\"bad\"}");
+      return;
+    }
+    Settings::Anniv &a = v.annivs[i];
+    a = {};
+    a.month = m; a.day = d; a.lunar = lunar;
+    a.year = (!lunar && has("y")) ? constrain(num("y"), 0, 2200) : 0;
+    strlcpy(a.name, server.arg("name").c_str(), sizeof a.name);
+    Text::clip(a.name, sizeof a.name);
+  }
+  Anniv::dirty = true;
+  Settings::save();
+  server.send(200, "application/json", "{\"ok\":true}");
 }
 
 void handleSet() {
@@ -459,6 +556,10 @@ void handleSet() {
     }
   }
   if (has("message")) showMessage(server.arg("message").c_str(), 3000);
+  if (has("text")) {
+    strlcpy(v.text, server.arg("text").c_str(), sizeof v.text);
+    Text::clip(v.text, sizeof v.text);
+  }
   if (has("scene")) playScene(constrain(num("scene"), 0, 23));  // 預覽某個整點的動畫
   Settings::save();
   server.send(200, "application/json", "{\"ok\":true}");
@@ -476,7 +577,10 @@ void beginNetwork() {
   server.on("/", [] { server.send_P(200, "text/html; charset=utf-8", WEB_PAGE); });
   server.on("/api/status", sendStatus);
   server.on("/api/set", handleSet);
+  server.on("/api/anniv", HTTP_GET, sendAnniv);
+  server.on("/api/anniv", HTTP_POST, handleAnnivSet);
 
+#if ENABLE_OTA
   ArduinoOTA.setHostname(HOSTNAME);
   ArduinoOTA.setPassword(OTA_PASS);
   ArduinoOTA.onStart([] { otaActive = true; Buzzer::stop(); });
@@ -487,6 +591,7 @@ void beginNetwork() {
   });
   ArduinoOTA.onEnd([] { otaProgress = 100; render(); });
   ArduinoOTA.onError([](ota_error_t) { otaActive = false; });
+#endif
 }
 
 void handleNetwork() {
@@ -496,12 +601,16 @@ void handleNetwork() {
     MDNS.begin(HOSTNAME);
     MDNS.addService("http", "tcp", 80);
     server.begin();
+#if ENABLE_OTA
     ArduinoOTA.begin();
+#endif
     Serial.printf("[NET] %s → http://%s.local/ （%s）\n", WIFI_SSID, HOSTNAME, WiFi.localIP().toString().c_str());
   }
   if (netStarted) {
     server.handleClient();
+#if ENABLE_OTA
     ArduinoOTA.handle();
+#endif
   }
 }
 
@@ -542,6 +651,7 @@ void loop() {
   Climate::handle();
   handleLight();
   handleAlarm();
+  handleAnniv();
   Buzzer::handle();
   render();
   delay(5);

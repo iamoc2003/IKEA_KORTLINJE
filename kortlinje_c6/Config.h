@@ -15,6 +15,13 @@
 // 字型：false = 經典 5×7（上下各留 1 列）；true = 6×9 大字（佔滿 9 列，數字更大）
 #define FONT_9X6    true
 
+// 紀念日當天幾點提醒（響一聲並在面板顯示一次）
+#define ANNIV_NOTIFY_HOUR 9
+
+// OTA 無線上傳：需要有兩份程式區的分區（Default 或 Minimal SPIFFS）。
+// 使用 Huge APP（單一 3 MB 程式區、沒有 OTA 分區）時必須設成 false，改用 USB 上傳。
+#define ENABLE_OTA  false
+
 // VK1640 匯流排半週期（µs）。經 74HCT245 轉成 5V 後 2µs 就很穩；
 // 若仍有殘影／亂碼，先檢查 245 供電與共地，再把這裡調到 10（ikea-clock-lab 的 3.3V 直推值）。
 #define BUS_HALF_US 2

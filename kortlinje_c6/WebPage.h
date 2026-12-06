@@ -31,7 +31,7 @@ button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
  <div class="row"><label>亮度</label><input type="range" id="brightness" min="0" max="7"><span id="bv"></span></div>
  <div class="row"><label>頁面</label><select id="page">
   <option value="0">自動輪播</option><option value="1">時間</option><option value="2">日期</option>
-  <option value="3">星期</option><option value="7">農曆</option><option value="4">室內溫度</option><option value="5">天氣</option><option value="6">濕度</option></select></div>
+  <option value="3">星期</option><option value="7">農曆</option><option value="4">室內溫度</option><option value="5">天氣</option><option value="6">濕度</option><option value="8">自訂文字</option><option value="9">紀念日</option></select></div>
  <div class="row"><label>環境變暗時</label><select id="night">
   <option value="0">不動作</option><option value="1">調到最暗</option><option value="2">關閉顯示</option></select></div>
  <div class="row"><label>24 小時制</label><input type="checkbox" id="use24h"></div>
@@ -46,7 +46,17 @@ button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
  <div class="row"><label>鬧鐘 2</label><input type="checkbox" id="alarm2On"><input type="time" id="alarm2"></div>
 </div>
 <div class="card">
- <div class="row"><input type="text" id="message" maxlength="95" placeholder="立即顯示一則訊息"><button id="send">顯示</button></div>
+ <div class="row"><input type="text" id="message" placeholder="立即顯示一則訊息（可輸入中文）"><button id="send">顯示</button></div>
+ <div class="row"><input type="text" id="text" placeholder="自訂文字頁（會存起來，輪播時顯示）"><button id="saveText">儲存</button></div>
+ <div class="mute" id="tlen"></div>
+</div>
+<div class="card">
+ <div class="row"><b>紀念日</b><span class="mute">最多 8 筆</span></div>
+ <div id="annList"></div>
+ <div class="row"><input type="number" id="annM" min="1" max="12" placeholder="月"><input type="number" id="annD" min="1" max="31" placeholder="日"><input type="number" id="annY" min="1900" max="2200" placeholder="起始年（選填）"></div>
+ <div class="row"><label><input type="checkbox" id="annLunar"> 農曆月日</label><span class="mute">填起始年會顯示「N 週年」（僅國曆）</span></div>
+ <div class="row"><input type="text" id="annName" placeholder="名稱（例如：結婚紀念日）"><button id="annAdd">新增</button></div>
+ <div class="row"><label>提前提醒</label><select id="annDays"><option value="0">只有當天</option><option value="1">前 1 天</option><option value="3">前 3 天</option><option value="7">前 7 天</option><option value="14">前 14 天</option></select></div>
 </div>
 <p class="mute">按鍵：MODE 切頁 · 亮度鍵開關顯示（長按切換夜間行為）· +/− 亮度 · SET 設定鬧鐘 1/2（長按切換 12/24h）· ALARM 切換鬧鐘 關→1→2→1+2（長按開關整點報時聲）· 貪睡鍵長按開關整點動畫</p>
 </main><script>
@@ -66,6 +76,7 @@ async function load(){
  $('page').value=s.page;$('night').value=s.nightMode;
  for(const k of ['use24h','keyClick','hourlyChime','hourlyScene','alarmOn','alarm2On'])$(k).checked=s[k];
  $('alarm').value=s.alarm;$('alarm2').value=s.alarm2;
+ if(document.activeElement!==$('text'))$('text').value=s.text||'';
 }
 for(const k of ['power','page','night'])$(k).onchange=e=>set({[k]:e.target.value});
 $('brightness').oninput=e=>{editing=1;$('bv').textContent=e.target.value};
@@ -74,10 +85,38 @@ $('volume').oninput=e=>{editing=1;$('vv').textContent=e.target.value};
 $('volume').onchange=e=>{editing=0;set({volume:e.target.value})};
 for(const k of ['use24h','keyClick','hourlyChime','hourlyScene','alarmOn','alarm2On'])$(k).onchange=e=>set({[k]:e.target.checked?1:0});
 for(const k of ['alarm','alarm2'])$(k).onchange=e=>set({[k]:e.target.value});
+const MAXB=191,enc=new TextEncoder();
+function clipB(el,max=MAXB){let a=Array.from(el.value);while(enc.encode(a.join('')).length>max)a.pop();el.value=a.join('');return enc.encode(el.value).length}
+for(const k of ['message','text'])$(k).oninput=()=>{const n=clipB($(k));$('tlen').textContent=n+' / '+MAXB+' 位元組（中文字 3 位元組，約 '+Math.floor(MAXB/3)+' 字）'};
 $('send').onclick=()=>{set({message:$('message').value});$('message').value='';};
+$('saveText').onclick=()=>set({text:$('text').value});
 const SCENES=['煙火','睡覺','睡覺','睡覺','睡覺','日出','日出','起床','上班','工作','咖啡','工作','午餐','工作','工作','下午茶','運動','下班','日落','晚餐','跳舞','跳舞','星空','睡覺'];
 SCENES.forEach((n,h)=>$('sceneHour').add(new Option(String(h).padStart(2,'0')+':00 '+n,h)));
 $('sceneHour').value=new Date().getHours();
 $('playScene').onclick=()=>set({scene:$('sceneHour').value});
-load();setInterval(load,2000);
+$('annName').oninput=()=>clipB($('annName'),31);
+async function loadAnniv(){
+ const a=await (await fetch('/api/anniv')).json();
+ $('annDays').value=a.days;
+ const box=$('annList');box.textContent='';
+ for(const it of a.items){
+  const r=document.createElement('div');r.className='row';
+  const t=document.createElement('span');
+  t.textContent=(it.lunar?'農曆 ':'')+it.m+'/'+it.d+(it.y?' ('+it.y+' 起)':'')+'　'+it.name;
+  const b=document.createElement('button');b.textContent='刪除';
+  b.onclick=async()=>{await fetch('/api/anniv',{method:'POST',body:new URLSearchParams({del:it.i})});loadAnniv();};
+  r.append(t,b);box.append(r);
+ }
+}
+$('annAdd').onclick=async()=>{
+ const p={m:$('annM').value,d:$('annD').value,name:$('annName').value,lunar:$('annLunar').checked?1:0};
+ if($('annY').value)p.y=$('annY').value;
+ const r=await fetch('/api/anniv',{method:'POST',body:new URLSearchParams(p)});
+ if(r.status==409)return alert('已經有 8 筆，請先刪除一筆');
+ if(!r.ok)return alert('請輸入正確的月、日與名稱');
+ for(const k of ['annM','annD','annY','annName'])$(k).value='';
+ loadAnniv();
+};
+$('annDays').onchange=async e=>{await fetch('/api/anniv',{method:'POST',body:new URLSearchParams({days:e.target.value})});};
+load();loadAnniv();setInterval(load,2000);
 </script></body></html>)HTML";
